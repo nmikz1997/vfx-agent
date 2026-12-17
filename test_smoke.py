@@ -144,6 +144,22 @@ async def run():
         print("MCP smoke test passed")
 
 
+async def check_review_budget(session, call, pid, job):
+    args = {"project_id": pid, "job_id": job, "seconds": [0.2]}
+    assert (await session.call_tool("review_preview", args)).isError
+    args["allow_frames"] = True
+    assert (
+        await session.call_tool(
+            "review_preview", {**args, "seconds": [0.1, 0.2, 0.3, 0.4, 0.5]}
+        )
+    ).isError
+    for _ in range(3):
+        response = await call("review_preview", **args)
+        assert response.content[0].type == "image"
+    exhausted = await session.call_tool("review_preview", args)
+    assert exhausted.isError and "RESOURCE_LIMIT" in exhausted.content[0].text
+
+
 async def check_restart(call, pid, cfg):
     project = (await call("get_project", project_id=pid)).structuredContent
     assert project["published_revision"] == 1 and project["head_revision"] == 3
@@ -219,13 +235,7 @@ async def check_projects(session, call, cfg, root):
     assert one["audio"]
     assert one["outputs"][0]["frame_count"] == 15
     await call("inspect_timeline", project_id=pid, revision=1)
-    await call(
-        "review_preview",
-        project_id=pid,
-        job_id=one["job_id"],
-        seconds=[0.2],
-        allow_frames=True,
-    )
+    await check_review_budget(session, call, pid, one["job_id"])
     await call(
         "remix_project",
         project_id=pid,

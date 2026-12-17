@@ -61,8 +61,8 @@ jobs:
       - run: python -m pip install -r requirements-dev.txt -c requirements-dev.lock
       - run: python -m mypy --strict src/vfx_agent/domain/contracts.py src/vfx_agent/domain/runtime.py
       - run: python scripts/contracts.py --check
-      - run: python -m coverage run --branch --source=src.vfx_agent.domain.contracts,src.vfx_agent.domain.runtime,cache_control,masks -m unittest test_contracts
-      - run: python -m coverage report --fail-under=65
+      - run: python -m coverage run --branch --source=src.vfx_agent.domain.contracts,src.vfx_agent.domain.runtime,cache_control,masks,jobs,database -m unittest test_contracts test_worker
+      - run: python -m coverage report --fail-under=75
       - run: python scripts/demo.py
 
   local-install:

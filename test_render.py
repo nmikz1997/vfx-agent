@@ -131,3 +131,50 @@ class Media(unittest.TestCase):
             self.assertRaises(BrokenPipeError),
         ):
             tl.export(self.m, True, "h264_nvenc")
+
+    def test_changed_source(self):
+        e.source("src.mp4").write_bytes(b"source replaced")
+        with (
+            self.assertRaisesRegex(ValueError, "ASSET_CHANGED"),
+            patch.object(tl, "visuals") as draw,
+        ):
+            tl.export(self.m, True, "libx264")
+        draw.assert_not_called()
+
+    def test_changed_sound(self):
+        tl.audio_path("tone.wav").write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "ASSET_CHANGED"):
+            tl.sound_inputs(self.m)
+
+    def test_corrupt_audio_cache(self):
+        first = tl.export(self.m, True, "libx264")
+        next(e.OUT.glob("cache-*.m4a")).write_bytes(b"broken")
+        second = tl.export(self.m, True, "libx264")
+        self.assertFalse(second["audio_cache_hit"])
+        self.assertTrue(second["visual_cache_hit"])
+        self.assertEqual(first["sha256"], second["sha256"])
+
+    def test_invalid_ranges(self):
+        for start, end in [(-1, 1), (1, 1), (2, 1), (0, 3), (0, float("nan"))]:
+            with (
+                self.subTest(start=start, end=end),
+                self.assertRaisesRegex(ValueError, "Invalid range"),
+            ):
+                tl.export(self.m, True, "libx264", start, end)
+
+    def test_path_boundary(self):
+        folder = e.ROOT / "input"
+        (folder / "alias.wav").symlink_to(folder / "tone.wav")
+        (folder / "alias.mp4").symlink_to(folder / "src.mp4")
+        for name in ("alias.wav", "../tone.wav", "src.mp4", str(folder / "tone.wav")):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                tl.audio_path(name)
+        with self.assertRaises(FileNotFoundError):
+            e.source("alias.mp4")
+
+    def test_low_disk(self):
+        with patch("engine.shutil.disk_usage") as usage:
+            usage.return_value.free = 0
+            with self.assertRaisesRegex(ValueError, "RESOURCE_LIMIT"):
+                tl.export(self.m, True, "libx264")
+        self.assertFalse(list(e.OUT.glob("*.mp4")))

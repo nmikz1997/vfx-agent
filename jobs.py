@@ -163,13 +163,14 @@ def finish(job, status, result):
                     status, result = "failed", {"code": "ASSET_CHANGED"}
                 else:
                     target = tl.e.OUT / f"edit-{job.hex}.mp4"
-                    os.link(stage, target)
                     result["file"] = target.name
                     register_output(db, job, lease["profile"], result)
             db.execute(
                 "UPDATE render_jobs SET finished_at=now(),status=%s,result=%s WHERE id=%s",
                 (status, Jsonb(result), job),
             )
+            if status == "succeeded":
+                os.link(stage, target)
             return status
     finally:
         stage.unlink(missing_ok=True)

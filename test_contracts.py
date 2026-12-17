@@ -141,3 +141,50 @@ class Contracts(unittest.TestCase):
             )
         with self.assertRaises(ValidationError):
             EditManifest.model_validate({"name": "../x", "duration": float("nan")})
+
+    def test_depth_validation(self):
+        from unittest.mock import Mock
+
+        net = Mock()
+        frame = np.zeros((16, 16, 3), np.uint8)
+        for invalid in [np.zeros(4), np.full((3, 3), np.nan), np.zeros((2, 3, 4))]:
+            net.forward.return_value = invalid
+            with self.assertRaisesRegex(ValueError, "Invalid depth"):
+                masks.depth(net, frame)
+        net.forward.return_value = np.ones((8, 8), np.float32)
+        self.assertFalse(masks.depth(net, frame).any())
+        self.assertEqual(net.setInput.call_args.args[0].shape, (1, 3, 518, 518))
+
+    def test_depth_model_hash(self):
+        with TemporaryDirectory() as d, patch.object(masks, "ROOT", Path(d)):
+            model = Path(d) / "models/depth-small.onnx"
+            model.parent.mkdir()
+            with self.assertRaisesRegex(ValueError, "DEPENDENCY_MISSING"):
+                masks.model_path(masks.Holdout(mode="depth"))
+            model.write_bytes(b"fixture")
+            with self.assertRaisesRegex(ValueError, "Supply approved"):
+                masks.model_path(masks.Holdout(mode="depth"))
+            with self.assertRaisesRegex(ValueError, "ASSET_CHANGED"):
+                masks.model_path(masks.Holdout(mode="depth", model_sha256="0" * 64))
+
+    def test_scene_reset(self):
+        matte = masks.Matte(
+            masks.Holdout(mode="box", box=[0.1, 0.1, 0.8, 0.8], invert=True)
+        )
+        frame = np.zeros((20, 20, 3), np.uint8)
+        zeros = np.zeros((20, 20), np.float32)
+        with patch.object(masks, "object_mask", side_effect=[zeros + 1, zeros, zeros]):
+            self.assertFalse(matte(frame).any())
+            matte(frame)
+            np.testing.assert_allclose(matte.last, 0.25)
+            self.assertTrue(matte(frame + 255).all())
+            self.assertFalse(matte.last.any())
+
+    def test_full_occlusion(self):
+        img = np.full((4, 4, 3), 200, np.uint8)
+        original = np.zeros_like(img)
+        alpha = np.zeros((4, 4, 1))
+        alpha[:2] = 1
+        masks.restore(img, original, alpha)
+        self.assertFalse(img[:2].any())
+        self.assertTrue((img[2:] == 200).all())
