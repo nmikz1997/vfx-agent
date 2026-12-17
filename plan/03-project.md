@@ -8,3 +8,5 @@
 - [ ] **PM04 — Job và dọn cache.** Sau PM02+03, thêm render_jobs(id, project_id, revision, status, request_hash, error_code, started_at, finished_at) và render_outputs(job_id, asset_id, profile, checksum). Dùng trạng thái queued → running → succeeded/failed/cancelled. Ghi cả lỗi encode, hủy và tiến trình bị ngắt. Khởi đầu một worker cục bộ, không cần Redis. Tool xem trạng thái, liệt kê cache và dry-run trước khi dọn. Test retry không ghi đè bản cũ, file dở không xuất hiện trong output, cleanup giữ nguồn, final và dữ liệu đang tham chiếu.
 
 **Demo review:** clip giả → lưu v1 → tắt server → đổi màu v2 → xác nhận số lần gọi tracker không tăng → phục hồi v1 thành v3. Đính kèm ID giả, cache hit/miss và kết quả test.
+
+**Bước tiếp theo:** [PJ01–05](03-project-management.md) mở rộng các tool hiện có với CRUD, lịch sử và duyệt phiên bản trước TL01.

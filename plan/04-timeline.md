@@ -1,6 +1,6 @@
 # 0.4 • Timeline và âm thanh
 
-Điều kiện: PM04. Tách timeline dự án (nhiều clip, nhiều anchor) khỏi components của một preset. Giữ render_video và render_preset chạy độc lập.
+Điều kiện: PJ05 trong [quản lý project](03-project-management.md). Tách timeline dự án (nhiều clip, nhiều anchor) khỏi components của một preset. Giữ render_video và render_preset chạy độc lập.
 
 - [ ] **TL01 — Hợp đồng thời gian.** Thêm timeline phiên bản hóa gắn project revision, layer có id, source_in_us, start_us, end_us, z_index, loại video/effect/audio, asset hoặc preset revision và track. Dùng số nguyên microsecond, khoảng [start,end), thứ tự ổn định theo (z_index,id), tọa độ sau rotation. Validator từ chối khoảng đảo, thiếu asset, reference khác project, keyframe trùng thời điểm. Kiểm tra biên 0, hai đoạn nối tiếp, 30000/1001 fps và video xoay 90 độ. Chỉ thêm adapter OpenTimelineIO khi có nhu cầu trao đổi timeline.
 - [ ] **TL02 — Compositor và preview đoạn.** Sau TL01, xây render plan bất biến trước vòng lặp frame. Dùng PTS nguồn, đánh giá FFmpeg hoặc PyAV với clip VFR. Áp dụng nhiều effect/track theo z-order. Thêm render_segment(start_us,end_us), trả segment offset để client quy đổi sang timeline gốc. Tính animation theo thời gian tuyệt đối, warm-up cho hiệu ứng có lịch sử. Test đoạn giữa có cùng ảnh trước encode với full render ở cùng mốc, cùng profile và seed. So sánh frame biên, layer ẩn và vùng chồng lấp.

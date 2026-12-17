@@ -8,7 +8,8 @@ Mục tiêu cho máy cá nhân WSL2: từ một yêu cầu tiếng Việt, Codex
 |---|---|---|---|
 | [0.3a](03-storage.md) | DB01–03 | v0.2 | Nâng DB cũ không mất preset, test cả hai backend |
 | [0.3b](03-project.md) | PM01–04 | DB03 | Mở lại project sau khi tắt Codex, không track lại vô ích |
-| [0.4](04-timeline.md) | TL01–04 | PM04 | Đổi audio không tính lại hình, preview đoạn khớp final |
+| [0.3c](03-project-management.md) | PJ01–05 | PM04 | CRUD, lịch sử, diff, nhân bản, duyệt và render đúng revision |
+| [0.4](04-timeline.md) | TL01–04 | PJ05 | Đổi audio không tính lại hình, preview đoạn khớp final |
 | [0.5](05-agent.md) | AI01–04 | TL03 | Dựng, kiểm tra, sửa có giới hạn, plugin được cách ly |
 | [0.6](06-gpu.md) | GPU01–03 | TL04 | Đo trên RTX 2070, luôn còn đường CPU |
 | [0.7](07-vision.md) | CV01–03 | PM04, TL02 | Hiệu ứng bị che đúng lớp, không bắt buộc tải model |
