@@ -137,8 +137,30 @@ async def run():
                 ), data
                 assert (root / "output" / data["file"]).exists()
 
-            await check_projects(session, call, cfg, root)
+            pid = await check_projects(session, call, cfg, root)
+        async with stdio_client(params) as streams, ClientSession(*streams) as session:
+            await session.initialize()
+            await check_restart(call, pid, cfg)
         print("MCP smoke test passed")
+
+
+async def check_restart(call, pid, cfg):
+    project = (await call("get_project", project_id=pid)).structuredContent
+    assert project["published_revision"] == 1 and project["head_revision"] == 3
+    await call("render_project_version", project_id=pid, revision=1)
+    restored = (await call("get_graph", name=cfg["name"], revision=1)).structuredContent
+    assert restored["compiled"]["size"] == 0.44
+    await call(
+        "remix_project",
+        project_id=pid,
+        base_revision=1,
+        expected_revision=3,
+        layer_id="b",
+        overrides={"components.core.color": "#0099FF"},
+    )
+    updated = (await call("get_project", project_id=pid)).structuredContent
+    assert updated["head_revision"] == 4 and updated["published_revision"] == 1
+    await call("render_project_version", project_id=pid, revision=4)
 
 
 async def check_projects(session, call, cfg, root):
@@ -255,6 +277,8 @@ async def check_projects(session, call, cfg, root):
         project_id=pid,
         expected_lock_version=archived["lock_version"],
     )
+
+    return pid
 
 
 if __name__ == "__main__":

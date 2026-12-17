@@ -12,6 +12,7 @@ if [[ ${1:-all} != test ]]; then
   ruff check .
   ruff format --check .
   python scripts/guard.py
+  python scripts/roadmap.py
   for script in setup.sh install.sh scripts/*.sh; do bash -n "$script"; done
 fi
 if [[ ${1:-all} != lint ]]; then

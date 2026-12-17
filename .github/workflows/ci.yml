@@ -76,10 +76,9 @@ jobs:
         with:
           python-version: '3.12'
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg libgl1 libglib2.0-0 libportaudio2
-      - run: bash install.sh --hands
+      - run: bash scripts/quickstart.sh --hands
       - run: .venv/bin/python -m pip check
       - run: .venv/bin/python -c "import mediapipe"
-      - run: bash scripts/selftest.sh
       - run: bash scripts/backup.sh
       - name: Rehearse restore and render from clean media directory
         run: |

@@ -1,0 +1,21 @@
+name: Dependency and source audit
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '24 3 * * 1'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install bandit pip-audit
+      - run: git ls-files -z '*.py' | xargs -0 bandit -lll
+      - run: python -m pip_audit --no-deps --disable-pip -r requirements.lock -r requirements-hands.lock -r requirements-dev.lock -r requirements-gpu.lock
