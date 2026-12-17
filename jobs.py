@@ -24,7 +24,7 @@ def enqueue_render(
     encoder: Literal["auto", "libx264", "h264_nvenc"] = "auto",
     start: float = 0,
     end: float | None = None,
-) -> dict:
+) -> dict[str, object]:
     """Queue an immutable revision. Run .venv/bin/python jobs.py worker separately."""
     job = str(uuid.uuid4())
     with connection() as db:
@@ -55,7 +55,7 @@ def checksum(value):
     ).hexdigest()
 
 
-def cancel_render(job_id: str) -> dict:
+def cancel_render(job_id: str) -> dict[str, object]:
     """Cancel a queued or running worker job. Synchronous renders cannot be cancelled here."""
     with connection() as db:
         row = db.execute(

@@ -17,6 +17,7 @@ from pydantic import Field
 
 import cache_control
 import engine as e
+import masks
 import particles
 from composite import compose
 from schema import Model, resolve
@@ -39,6 +40,7 @@ class Clip(Model):
     revision: int | None = None
     overrides: dict = Field(default_factory=dict)
     occlude: list[list[float]] = Field(default_factory=list, max_length=64)
+    holdout: masks.Holdout | None = None
     cue: Literal["pop", "cast", "none"] = "none"
 
 
@@ -127,7 +129,9 @@ def painter(layer):
         else e.EFFECTS[c.effect]
     )
 
-    def paint(img, t):
+    matte = masks.Matte(c.holdout) if c.holdout else None
+
+    def paint(img, t, original):
         if not c.start <= t < c.end:
             return
         j = times.searchsorted(t)
@@ -141,10 +145,12 @@ def painter(layer):
             return
         h, w = img.shape[:2]
         center = (round(w * np.interp(t, times, x)), round(h * np.interp(t, times, y)))
-        saved = img.copy() if c.occlude else None
+        saved = img.copy() if c.occlude or matte else None
         draw(img, center, c.size * min(h, w) / 2, t - c.start, c.end - t, c.color)
 
-        if saved is not None:
+        if matte:
+            masks.restore(img, saved, matte(original))
+        if c.occlude:
             poly = np.rint(np.array(c.occlude) * [w, h]).astype(np.int32)
             mask = np.zeros((h, w), np.uint8)
             cv.fillPoly(mask, [poly], 255)
@@ -219,11 +225,13 @@ def visuals(m, preview, encoder, start, end):
         raise ValueError("Invalid cache path")
     if cache.is_file() and checksum.is_file() and digest(cache) == checksum.read_text():
         return cache, True
-    layers = [painter(item) for item in m["layers"]]
+    layers = [painter(item) for item in fields["layers"]]
+    uses_masks = any(item["clip"].get("holdout") for item in fields["layers"])
 
     def draw(img, center, r, t, left, color):
+        original = img.copy() if uses_masks else img
         for paint in layers:
-            paint(img, t)
+            paint(img, t, original)
 
     data = e.render(
         m["name"],

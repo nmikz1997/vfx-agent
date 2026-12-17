@@ -13,6 +13,7 @@ import cache_control
 import engine as e
 import graph
 import jobs
+import masks
 import projects as pj
 import store
 import timeline as tl
@@ -20,6 +21,7 @@ import vision
 from composite import compose
 from database import connection
 from schema import Preset, resolve
+from src.vfx_agent.domain.contracts import samples, timeline_view
 
 mcp = FastMCP("vfx")
 
@@ -101,8 +103,14 @@ def track_target(
     if not 0 <= start < e.info(name)["seconds"]:
         raise ValueError("Invalid start")
     sig = fingerprint(name)
+    model = e.ROOT / "models/hand.task"
+    model_hash = (
+        tl.digest(model) if target in ("index", "palm") and model.is_file() else None
+    )
     ident = hashlib.sha256(
-        json.dumps([2, sig, target, start, side, box]).encode()
+        json.dumps(
+            [3, sig, target, start, side, box, model_hash, cv.__version__]
+        ).encode()
     ).hexdigest()[:24]
     if e.OUT.is_symlink():
         raise ValueError("Invalid output folder")
@@ -117,7 +125,19 @@ def track_target(
             if target in ("index", "palm")
             else e.follow(name, target, box, start)
         )
-        path.write_text(json.dumps({"source": sig, "points": pts}))
+        tmp = path.with_suffix("." + uuid.uuid4().hex + ".tmp")
+        tmp.write_text(
+            json.dumps(
+                {
+                    "source": sig,
+                    "points": pts,
+                    "model_hash": model_hash,
+                    "target_id": target,
+                    "sampling_hz": 5 if target in ("face", "forehead") else 15,
+                }
+            )
+        )
+        tmp.replace(path)
     return {
         "track_id": ident,
         "count": len(pts),
@@ -290,7 +310,11 @@ def attach_asset(
 
 def freeze(name, c, duration):
     offsets = c.offset_x, c.offset_y
-    c = c.model_copy()
+    c = c.model_copy(deep=True)
+    if c.holdout:
+        masks.model_path(c.holdout)
+        if c.holdout.mode == "box":
+            masks.rectangle(c.holdout.box, 480, 480)
     if not c.start < c.end <= duration + 0.001:
         raise ValueError("Layer outside source")
     if c.occlude and (
@@ -526,6 +550,77 @@ def visualize_tracking(name: str, track_id: str, seconds: list[float]) -> Image:
             img[y : y + 340, x : x + 300], pts, t, meta["width"] / meta["height"]
         )
     return Image(data=cv.imencode(".jpg", img)[1].tobytes(), format="jpeg")
+
+
+@mcp.tool()
+def inspect_timeline(project_id: str, revision: int) -> dict[str, object]:
+    """Read the versioned timeline as half-open microsecond intervals."""
+    with connection() as db:
+        m = pj.snapshot(db, project_id, revision)["manifest"]
+    return timeline_view(m, project_id, revision)
+
+
+@mcp.tool()
+def tracking_snapshot(
+    name: str, track_id: str, offset: int = 0, limit: int = 500
+) -> dict[str, object]:
+    """Read track evidence with explicit loss markers. No interpolation over long gaps."""
+    if offset < 0 or not 1 <= limit <= 1000:
+        raise ValueError("Invalid page")
+    pts = coordinates(name, None, track_id, 0, 0)
+    data = json.loads((e.OUT / (track_id + ".json")).read_text())
+    hz = data.get("sampling_hz", 15)
+    entries = samples(pts, hz)
+    return {
+        "track_id": track_id,
+        "source_sha256": data["source"][1],
+        "orientation": "display",
+        "tracker_version": "3",
+        "model_hash": data.get("model_hash"),
+        "sampling_hz": hz,
+        "target_id": data.get("target_id", track_id),
+        "samples": [v.model_dump() for v in entries[offset : offset + limit]],
+        "total": len(entries),
+    }
+
+
+@mcp.tool()
+def review_preview(
+    project_id: str, job_id: str, seconds: list[float], allow_frames: bool = False
+) -> Image:
+    """Return source/preview comparison. Require permission, max four pairs and three rounds per revision. Times relative to preview."""
+    if not allow_frames or not 1 <= len(seconds) <= 4:
+        raise ValueError("Require permission and 1–4 frame pairs")
+    with connection() as db:
+        pj.active(pj.row(db, project_id, write=True))
+        row = db.execute(
+            "SELECT revision,result FROM render_jobs WHERE id=%s AND project_id=%s AND status='succeeded' AND profile='preview'",
+            (job_id, project_id),
+        ).fetchone()
+        if not row:
+            raise ValueError("No successful preview")
+        rev = row["revision"]
+        result = row["result"]
+        m = pj.snapshot(db, project_id, rev)["manifest"]
+        if (
+            tl.asset(m["name"])["sha256"] != m["sha256"]
+            or tl.asset(result["file"])["sha256"] != result["sha256"]
+        ):
+            raise ValueError("ASSET_CHANGED")
+        accepted = db.execute(
+            """INSERT INTO review_sessions(project_id,revision,rounds,frames)
+        VALUES(%s,%s,1,%s) ON CONFLICT(project_id,revision) DO UPDATE SET rounds=review_sessions.rounds+1,
+        frames=review_sessions.frames+excluded.frames WHERE review_sessions.rounds<3 RETURNING rounds""",
+            (project_id, rev, 2 * len(seconds)),
+        ).fetchone()
+        if not accepted:
+            raise ValueError("RESOURCE_LIMIT")
+        source = tl.sheet(m["name"], [t + result["offset"] for t in seconds])
+        preview = tl.sheet(result["file"], seconds)
+        return Image(
+            data=cv.imencode(".jpg", np.vstack([source, preview]))[1].tobytes(),
+            format="jpeg",
+        )
 
 
 if __name__ == "__main__":

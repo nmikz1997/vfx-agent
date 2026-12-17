@@ -26,6 +26,7 @@ async def run():
             "projects.py",
             "timeline.py",
             "jobs.py",
+            "masks.py",
             "cache_control.py",
             "particles.py",
             "graph.py",
@@ -176,6 +177,14 @@ async def check_projects(session, call, cfg, root):
     assert abs(rows[0]["result"]["seconds"] - 0.6) < 0.1
     one = await result("render_project_version", project_id=pid, revision=1)
     assert one["audio"]
+    await call("inspect_timeline", project_id=pid, revision=1)
+    await call(
+        "review_preview",
+        project_id=pid,
+        job_id=one["job_id"],
+        seconds=[0.2],
+        allow_frames=True,
+    )
     await call(
         "remix_project",
         project_id=pid,

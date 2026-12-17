@@ -17,7 +17,7 @@ def lease(exclusive=False):
         yield
 
 
-def prune_cache(keep_mb: int = 4096, apply: bool = False) -> dict:
+def prune_cache(keep_mb: int = 4096, apply: bool = False) -> dict[str, object]:
     """Preview oldest cached video eviction by default. Never touches final edits or tracks."""
     if keep_mb < 0:
         raise ValueError("Negative quota")

@@ -58,6 +58,10 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg libgl1 libglib2.0-0
       - run: python -m pip install -r requirements.txt -c requirements.lock
       - run: bash scripts/check.sh test
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m mypy --strict src/vfx_agent/domain/contracts.py
+      - run: python -m coverage run --source=src.vfx_agent.domain.contracts,cache_control,masks -m unittest test_contracts
+      - run: python -m coverage report --fail-under=65
       - run: python scripts/demo.py
 
   local-install:
