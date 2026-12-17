@@ -15,7 +15,7 @@
 
 - [ ] **PJ01 — Danh mục và sửa metadata** · Sau PM04.
 
-  Mở rộng projects với description, updated_at UTC, lock_version, head_revision. Backfill head bằng MAX(revision) theo project, giữ null nếu trống. Index theo trạng thái, updated_at và id. Không sao chép manifest vào bảng projects. Bật foreign key trên từng kết nối SQLite.
+  Dùng lại description, updated_at UTC, lock_version và head_revision từ PM01–02. Không tạo lại cột. Kiểm tra tính nhất quán giữa head và MAX(revision) theo project, giữ null nếu trống. Khi khác nhau, báo lỗi kiểm tra, không tự ghi đè. Index theo trạng thái, updated_at và id. Không sao chép manifest vào bảng projects. Bật foreign key trên từng kết nối SQLite.
 
   create_project(name, description?) trả metadata và ID. get_project(project_id) trả thêm số asset, head và trạng thái. list_projects(query?, status=active, cursor?, limit=20) lọc theo tên và active/archived/all, sắp xếp updated_at DESC, id DESC. Giới hạn 1–100, cursor dùng cùng bộ lọc, không trả manifest hàng loạt. update_project(project_id, patch, expected_lock_version) chỉ nhận name và description. Trim tên, từ chối tên trống, tối đa 150 ký tự, mô tả tối đa 2000 ký tự. Từ chối patch rỗng và trường hệ thống.
 

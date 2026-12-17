@@ -14,6 +14,8 @@ bash scripts/check.sh
 
 Ruff chạy trực tiếp trên working tree. Guard đọc danh sách file Git đã theo dõi và nội dung trên đĩa. Thêm đúng file mới vào index trước khi kiểm tra. Xem git diff --cached trước khi commit. Sửa định dạng bằng .venv/bin/ruff format <file>. Không hạ ngưỡng, vô hiệu hóa test hoặc thêm noqa để làm xanh PR.
 
+F05 mô tả các check dự kiến. Chỉ coi một check là bắt buộc khi đã có trong workflow và chạy được.
+
 ## Máy kiểm tra
 
 - pyproject.toml là nguồn cấu hình duy nhất cho Ruff. Format 88 cột là mục tiêu của formatter, không phải giới hạn độ dài mọi dòng. Kiểm tra import, biến không dùng, debugger, print trong code ứng dụng, một số cách dùng eval/exec và shell nguy hiểm. Giới hạn McCabe 13, 15 nhánh, 50 câu lệnh mỗi hàm.

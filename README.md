@@ -90,7 +90,7 @@ Chạy `.venv/bin/python test_presets.py` và `.venv/bin/python test_smoke.py` �
 
 ## Phát triển
 
-Bắt đầu với [roadmap theo từng PR](plan/README.md) và [DB01](plan/03-storage.md). Cài công cụ dev một lần sau setup:
+Bắt đầu với [roadmap theo từng PR](plan/README.md) và [F01](plan/00-foundation.md). Cài công cụ dev một lần sau setup:
 
 ```bash
 .venv/bin/python -m pip install -r requirements-dev.txt
