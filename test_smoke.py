@@ -25,6 +25,8 @@ async def run():
             "database.py",
             "projects.py",
             "timeline.py",
+            "jobs.py",
+            "cache_control.py",
             "particles.py",
             "graph.py",
             "vision.py",
@@ -116,11 +118,11 @@ async def run():
                 ), data
                 assert (root / "output" / data["file"]).exists()
 
-            await check_projects(session, call, cfg)
+            await check_projects(session, call, cfg, root)
         print("MCP smoke test passed")
 
 
-async def check_projects(session, call, cfg):
+async def check_projects(session, call, cfg, root):
     async def result(tool, **kwargs):
         return (await call(tool, **kwargs)).structuredContent
 
@@ -150,6 +152,28 @@ async def check_projects(session, call, cfg):
         ],
     )
     assert v["head_revision"] == 1
+    pending = await result("enqueue_render", project_id=pid, revision=1)
+    assert (await result("cancel_render", job_id=pending["job_id"]))[
+        "status"
+    ] == "cancelled"
+    await result(
+        "enqueue_render",
+        project_id=pid,
+        revision=1,
+        start=0.2,
+        end=0.8,
+        encoder="libx264",
+    )
+    await asyncio.to_thread(
+        subprocess.run,
+        [sys.executable, str(root / "jobs.py"), "once"],
+        env={**os.environ, "VFX_DATABASE_URL": os.environ["VFX_TEST_DATABASE_URL"]},
+        check=True,
+        timeout=60,
+    )
+    rows = (await call("list_render_jobs", project_id=pid)).structuredContent["result"]
+    assert rows[0]["status"] == "succeeded", rows
+    assert abs(rows[0]["result"]["seconds"] - 0.6) < 0.1
     one = await result("render_project_version", project_id=pid, revision=1)
     assert one["audio"]
     await call(

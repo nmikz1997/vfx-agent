@@ -9,8 +9,10 @@ import numpy as np
 from mcp.server.fastmcp import FastMCP, Image
 from psycopg.types.json import Jsonb
 
+import cache_control
 import engine as e
 import graph
+import jobs
 import projects as pj
 import store
 import timeline as tl
@@ -260,7 +262,13 @@ def render_preset(
     }
 
 
-for tool in [*pj.TOOLS, tl.check_hardware]:
+for tool in [
+    *pj.TOOLS,
+    cache_control.prune_cache,
+    jobs.enqueue_render,
+    jobs.cancel_render,
+    tl.check_hardware,
+]:
     mcp.tool()(tool)
 
 

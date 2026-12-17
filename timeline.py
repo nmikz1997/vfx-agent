@@ -1,8 +1,11 @@
 """One source, ordered layers, cached visuals and independent audio."""
 
+import contextlib
 import hashlib
 import json
 import os
+import platform
+import shutil
 import subprocess as sp
 import uuid
 from pathlib import Path
@@ -12,6 +15,7 @@ import cv2 as cv
 import numpy as np
 from pydantic import Field
 
+import cache_control
 import engine as e
 import particles
 from composite import compose
@@ -164,23 +168,50 @@ def probe_nvenc():
         "null",
         "-",
     ]
-    return sp.run(cmd, capture_output=True, timeout=15).returncode == 0
+    try:
+        return sp.run(cmd, capture_output=True, timeout=15).returncode == 0
+    except (OSError, sp.TimeoutExpired):
+        return False
 
 
 def check_hardware() -> dict[str, object]:
     """Run a real NVENC probe; does not enable GPU processing of pixels."""
+    gpu = []
+    if shutil.which("nvidia-smi"):
+        with contextlib.suppress(OSError, sp.SubprocessError):
+            gpu = sp.check_output(
+                [
+                    "nvidia-smi",
+                    "--query-gpu=name,driver_version,memory.total,memory.free",
+                    "--format=csv,noheader",
+                ],
+                text=True,
+                timeout=5,
+                stderr=sp.DEVNULL,
+            ).splitlines()
     return {
+        "os": platform.platform(),
+        "cpu": platform.processor(),
+        "ram_bytes": os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE"),
+        "gpu_driver_total_free": gpu,
         "nvenc": probe_nvenc(),
         "cpu_threads": os.cpu_count(),
         "ffmpeg": sp.check_output(["ffmpeg", "-version"], text=True).splitlines()[0],
     }
 
 
-def visuals(m, preview, encoder):
+def visuals(m, preview, encoder, start, end):
     if e.OUT.is_symlink():
         raise ValueError("Unsafe output")
     fields = {k: m[k] for k in ["sha256", "renderer", "layers"]}
-    payload = json.dumps([fields, preview, encoder], sort_keys=True)
+    fields["layers"] = [
+        {**layer, "clip": {k: v for k, v in layer["clip"].items() if k != "cue"}}
+        for layer in fields["layers"]
+        if layer["clip"]["end"] > start and layer["clip"]["start"] < end
+    ]
+    payload = json.dumps(
+        ["range-v1", fields, preview, encoder, start, end], sort_keys=True
+    )
     key = hashlib.sha256(payload.encode()).hexdigest()
     cache = e.OUT / ("cache-" + key + ".mp4")
     checksum = cache.with_suffix(".sha256")
@@ -204,10 +235,13 @@ def visuals(m, preview, encoder):
         sound=False,
         encoder=encoder,
         renderer=draw,
+        window=(start, end),
     )
     temp = e.OUT / data["file"]
     temp.replace(cache)
-    checksum.write_text(digest(cache))
+    side = temp.with_suffix(".sha256")
+    side.write_text(digest(cache))
+    side.replace(checksum)
     return cache, False
 
 
@@ -242,6 +276,11 @@ def audio(m, start, end):
 
 
 def export(m, preview, encoder, start=0, end=None):
+    with cache_control.lease():
+        return export_locked(m, preview, encoder, start, end)
+
+
+def export_locked(m, preview, encoder, start, end):
     if m["renderer"] != "studio-1":
         raise ValueError("DEPENDENCY_MISSING")
     if asset(m["name"])["sha256"] != m["sha256"]:
@@ -249,9 +288,16 @@ def export(m, preview, encoder, start=0, end=None):
     end = m["duration"] if end is None else end
     if not 0 <= start < end <= m["duration"]:
         raise ValueError("Invalid range")
-    if encoder == "auto":
+    auto = encoder == "auto"
+    if auto:
         encoder = "h264_nvenc" if probe_nvenc() else "libx264"
-    source, hit = visuals(m, preview, encoder)
+    try:
+        source, hit = visuals(m, preview, encoder, start, end)
+    except (RuntimeError, BrokenPipeError, sp.SubprocessError):
+        if not auto or encoder != "h264_nvenc":
+            raise
+        encoder = "libx264"
+        source, hit = visuals(m, preview, encoder, start, end)
     out = e.OUT / f"edit-{uuid.uuid4().hex}.mp4"
     cmd = [
         "ffmpeg",
@@ -271,17 +317,7 @@ def export(m, preview, encoder, start=0, end=None):
         "-map",
         "[mix]",
     ]
-    if start or end < m["duration"]:
-        cmd += [
-            "-vf",
-            f"trim=start={start}:end={end},setpts=PTS-STARTPTS",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-        ]
-    else:
-        cmd += ["-c:v", "copy"]
+    cmd += ["-c:v", "copy"]
     try:
         sp.run(
             [*cmd, "-c:a", "aac", "-movflags", "+faststart", str(out)],

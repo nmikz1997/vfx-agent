@@ -64,13 +64,16 @@ def info(name):
 
 
 @contextmanager
-def frames(name, limit, fps):
+def frames(name, limit, fps, window=None):
     meta = info(name)
     w, h = meta["width"], meta["height"]
     ratio = min(1, limit / min(w, h)) if limit else 1
     w, h = [2 * round(x * ratio / 2) for x in (w, h)]
     if min(w, h) < 2 or w * h > 9000000:
         raise ValueError("Unsupported frame size")
+    trim = (
+        f"trim=start={window[0]}:end={window[1]},setpts=PTS-STARTPTS," if window else ""
+    )
     cmd = [
         "ffmpeg",
         "-v",
@@ -80,7 +83,7 @@ def frames(name, limit, fps):
         str(source(name)),
         "-an",
         "-vf",
-        f"fps={fps},scale={w}:{h}",
+        f"fps={fps},{trim}scale={w}:{h}",
         "-pix_fmt",
         "bgr24",
         "-f",
@@ -164,6 +167,7 @@ def render(
     sound=True,
     encoder="libx264",
     renderer=None,
+    window=None,
 ):
     if not 0 <= start < end <= info(name)["seconds"] + 0.1 or not 0.02 <= size <= 1:
         raise ValueError("Invalid seconds or size")
@@ -190,7 +194,7 @@ def render(
     )
     if OUT.is_symlink():
         raise ValueError("Invalid output folder")
-    with frames(name, 480 if preview else None, fps) as (w, h, images):
+    with frames(name, 480 if preview else None, fps, window) as (w, h, images):
         cmd = [
             "ffmpeg",
             "-nostdin",
@@ -225,7 +229,7 @@ def render(
                 "-shortest",
             ]
         else:
-            cmd += ["-map", "1:a:0?"]
+            cmd += ["-an"] if window else ["-map", "1:a:0?"]
         cmd += [
             "-c:v",
             encoder,
@@ -245,7 +249,7 @@ def render(
         try:
             with sp.Popen(cmd + [str(out)], stdin=sp.PIPE) as proc:
                 for i, img in enumerate(images):
-                    t = i / fps
+                    t = (i + (math.ceil(window[0] * fps - 1e-8) if window else 0)) / fps
                     if start <= t < end:
                         j = np.searchsorted(ts, t)
                         if (
