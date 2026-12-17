@@ -54,7 +54,27 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: requirements.lock
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg libgl1 libglib2.0-0
-      - run: python -m pip install -r requirements.txt
+      - run: python -m pip install -r requirements.txt -c requirements.lock
       - run: bash scripts/check.sh test
+      - run: python scripts/demo.py
+
+  local-install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg libgl1 libglib2.0-0 libportaudio2
+      - run: bash install.sh --hands
+      - run: .venv/bin/python -m pip check
+      - run: .venv/bin/python -c "import mediapipe"
+      - run: bash scripts/selftest.sh
+      - run: bash scripts/backup.sh
+      - if: always()
+        run: if test -f .env.vfx; then docker compose --env-file .env.vfx down -v; fi

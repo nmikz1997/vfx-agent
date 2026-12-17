@@ -281,6 +281,8 @@ def attach_asset(
 
 
 def freeze(name, c, duration):
+    offsets = c.offset_x, c.offset_y
+    c = c.model_copy()
     if not c.start < c.end <= duration + 0.001:
         raise ValueError("Layer outside source")
     if c.occlude and (
@@ -308,10 +310,13 @@ def freeze(name, c, duration):
                     c.start,
                     a.side.title(),
                 )["track_id"]
+        c.offset_x = max(-1, min(1, c.offset_x + a.offset_x))
+        c.offset_y = max(-1, min(1, c.offset_y + a.offset_y))
     if c.points:
         tl.validate_points(c.points)
     pts = coordinates(name, c.points, c.track_id, c.offset_x, c.offset_y)
     tl.validate_points(pts)
+    c.offset_x, c.offset_y = offsets
     return {"id": c.id, "clip": c.model_dump(), "config": config, "points": pts}
 
 
