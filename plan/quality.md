@@ -20,7 +20,7 @@ F05 mô tả các check dự kiến. Chỉ coi một check là bắt buộc khi 
 
 - pyproject.toml là nguồn cấu hình duy nhất cho Ruff. Format 88 cột là mục tiêu của formatter, không phải giới hạn độ dài mọi dòng. Kiểm tra import, biến không dùng, debugger, print trong code ứng dụng, một số cách dùng eval/exec và shell nguy hiểm. Giới hạn McCabe 13, 15 nhánh, 50 câu lệnh mỗi hàm.
 - scripts/guard.py chặn các import trực tiếp đã liệt kê, thư mục runtime, file .env và một số định dạng media/model. Không quét nội dung secret, không bảo đảm phát hiện import động. Không lưu token kể cả trong fixture hoặc log.
-- CI chạy lint và unit + MCP smoke trên video giả. Không dùng tài khoản Codex, video cá nhân, GPU hay DB thật. Test mới đặt tên test_*.py để discovery tìm được. Nếu thêm module runtime, cập nhật fixture sao chép module của test_smoke.py.
+- CI chạy lint và unit + MCP smoke trên video giả. Không dùng tài khoản Codex, video cá nhân, GPU hay DB người dùng. Từ DB01, integration dùng PostgreSQL tạm bắt buộc. Từ DB03, MCP smoke chỉ chạy trên PostgreSQL test và phải thất bại rõ ràng nếu thiếu cấu hình. SQLite chỉ phục vụ fixture import. Test mới đặt tên test_*.py để discovery tìm được. Nếu thêm module runtime, cập nhật fixture sao chép module của test_smoke.py.
 - Để buộc chặn merge, chủ repo cấu hình ruleset cho main yêu cầu PR và các check lint, test (3.11), test (3.12) sau khi chúng xuất hiện trong Actions. Workflow không tự bật branch protection.
 
 ## Người review kiểm tra

@@ -9,13 +9,13 @@
 - Thao tác metadata nhận expected_lock_version. Save/restore nội dung so sánh expected_revision với head hiện tại và kiểm tra active trong cùng transaction. Nếu stale, trả CONFLICT kèm giá trị hiện tại, không tự retry. Không giữ transaction trong lúc chờ người dùng hoặc encode.
 - Lịch sử chỉ thêm. Revision là số nguyên tăng dần trong từng project. parent_revision chỉ nguồn nội dung, có thể khác revision ngay trước đó. Nhãn hiển thị tùy chọn không dùng để định danh. schema_version, preset revision và project revision là ba khái niệm riêng.
 - Xác thực DTO tại biên MCP. Giữ nghiệp vụ trong service, SQL trong repository, renderer chỉ nhận manifest đã resolve. Lỗi có code ổn định: INVALID_ARGUMENT, NOT_FOUND, CONFLICT, ARCHIVED, ASSET_CHANGED, DEPENDENCY_MISSING. Không trả DSN, đường dẫn tuyệt đối hay stack trace.
-- Mỗi task có test unit và MCP bằng dữ liệu giả. Thay đổi lưu trữ phải chạy trên SQLite và PostgreSQL, kiểm tra cả DB mới và migration có dữ liệu. Thêm migration tiến, hướng dẫn restore và cập nhật README khi đổi API. Chạy bash scripts/check.sh, ghi phần chưa test vào PR.
+- Mỗi task có test unit và MCP bằng dữ liệu giả. Thay đổi lưu trữ phải chạy trên PostgreSQL, kiểm tra cả DB mới và migration có dữ liệu. Thêm migration tiến, hướng dẫn restore và cập nhật README khi đổi API. Chạy bash scripts/check.sh, ghi phần chưa test vào PR.
 
 ## Backlog
 
 - [ ] **PJ01 — Danh mục và sửa metadata** · Sau PM04.
 
-  Dùng lại description, updated_at UTC, lock_version và head_revision từ PM01–02. Không tạo lại cột. Kiểm tra tính nhất quán giữa head và MAX(revision) theo project, giữ null nếu trống. Khi khác nhau, báo lỗi kiểm tra, không tự ghi đè. Index theo trạng thái, updated_at và id. Không sao chép manifest vào bảng projects. Bật foreign key trên từng kết nối SQLite.
+  Dùng lại description, updated_at UTC, lock_version và head_revision từ PM01–02. Không tạo lại cột. Kiểm tra tính nhất quán giữa head và MAX(revision) theo project, giữ null nếu trống. Khi khác nhau, báo lỗi kiểm tra, không tự ghi đè. Index theo trạng thái, updated_at và id. Không sao chép manifest vào bảng projects. Kiểm tra ràng buộc khóa ngoại PostgreSQL.
 
   create_project(name, description?) trả metadata và ID. get_project(project_id) trả thêm số asset, head và trạng thái. list_projects(query?, status=active, cursor?, limit=20) lọc theo tên và active/archived/all, sắp xếp updated_at DESC, id DESC. Giới hạn 1–100, cursor dùng cùng bộ lọc, không trả manifest hàng loạt. update_project(project_id, patch, expected_lock_version) chỉ nhận name và description. Trim tên, từ chối tên trống, tối đa 150 ký tự, mô tả tối đa 2000 ký tự. Từ chối patch rỗng và trường hệ thống.
 
@@ -53,4 +53,4 @@
 
 Dùng clip giả, tạo A → lưu v1 → đổi màu v2 → duyệt v2 → sửa từ v1 thành v3 → so sánh v1/v3 → nhân bản v2 sang B → archive A → render B/v1 → restore A → render A/v2. Ghi ID giả, head, published, parent, lock và số bản ghi asset trước/sau. Không đính kèm video cá nhân.
 
-**Prompt giao việc:** Implement PJ01 trong plan/03-project-management.md khi PM04 đã merge. Chỉ đọc hợp đồng chung và PJ01. Chạy bash scripts/check.sh và test DB hai backend. Mở PR riêng, nêu migration, rollback và kết quả thực tế. Không tự merge.
+**Prompt giao việc:** Implement PJ01 trong plan/03-project-management.md khi PM04 đã merge. Chỉ đọc hợp đồng chung và PJ01. Chạy bash scripts/check.sh và test tích hợp PostgreSQL. Mở PR riêng, nêu migration, rollback và kết quả thực tế. Không tự merge.

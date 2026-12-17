@@ -7,7 +7,7 @@ Mục tiêu cho máy cá nhân WSL2: từ một yêu cầu tiếng Việt, Codex
 | Mốc | Việc | Phụ thuộc | Điều kiện chuyển mốc |
 |---|---|---|---|
 | [Foundation](00-foundation.md) | F01–06 | v0.2 | Giữ API cũ, contract và CI kiểm tra được, cài lại từ lock |
-| [0.3a](03-storage.md) | DB01–03 | F06 | Nâng DB cũ không mất preset, test cả hai backend |
+| [0.3a](03-storage.md) | DB01–03 | F06 | PostgreSQL duy nhất, import preset SQLite cũ có kiểm chứng |
 | [0.3b](03-project.md) | PM01–04 | DB03 | Mở lại project sau khi tắt Codex, không track lại vô ích |
 | [0.3c](03-project-management.md) | PJ01–05 | PM04 | CRUD, lịch sử, diff, nhân bản, duyệt và render đúng revision |
 | [0.4](04-timeline.md) | TL01–04 | PJ05 | Đổi audio không tính lại hình, preview đoạn khớp final |
@@ -18,7 +18,7 @@ Mục tiêu cho máy cá nhân WSL2: từ một yêu cầu tiếng Việt, Codex
 | [0.9](09-3d.md) | FX01–02 | NG03, AI03 | Nhập lớp 3D đã render từ tiến trình riêng |
 | [1.0](10-release.md) | REL01–03 | TL04, AI02 | Cài sạch, khôi phục dự án, chạy các kịch bản chuẩn |
 
-**Hiện trạng ở 90ea369:** 12 tool MCP stdio, 2 hiệu ứng trực tiếp, schema preset 1.0 với 5 loại layer. SQLite mặc định, PostgreSQL JSONB tùy chọn. Chưa có migration có lịch sử, project nhiều phiên hay timeline thực. Mốc trên là kế hoạch, không phải tag đã phát hành. Hoãn GPU, 3D hoặc model bổ sung nếu thử nghiệm không có lợi cho laptop.
+**Hiện trạng ở 90ea369:** 12 tool MCP stdio, 2 hiệu ứng trực tiếp, schema preset 1.0 với 5 loại layer. Trước DB03, SQLite mặc định và PostgreSQL JSONB tùy chọn. Sau [DB03](03-storage.md), chỉ dùng PostgreSQL, SQLite chỉ là nguồn nhập một lần. Chưa có migration có lịch sử, project nhiều phiên hay timeline thực. Mốc trên là kế hoạch, không phải tag đã phát hành. Hoãn GPU, 3D hoặc model bổ sung nếu thử nghiệm không có lợi cho laptop.
 
 ## Phụ thuộc để kiểm tra tự động
 

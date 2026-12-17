@@ -1,21 +1,34 @@
-# 0.3a • Lưu trữ | ưu tiên cao nhất
+# 0.3a • Chuyển sang PostgreSQL duy nhất
 
-Nguồn hiện tại: store.py mở kết nối và CREATE TABLE mỗi lần dùng. SQLite nằm ở data/presets.sqlite3. VFX_DATABASE_URL chọn PostgreSQL. Bảng vfx_effect_versions có khóa (name, revision), config TEXT/JSONB và created_at. Không đổi hợp đồng sáu tool preset, schema 1.0 hoặc khóa hiện có.
+**Quyết định:** sau DB03, PostgreSQL là backend duy nhất cho preset, project, lịch sử và job. Video, asset lớn và cache vẫn trên filesystem. SQLite chỉ được đọc bởi công cụ import ngoại tuyến và fixture migration. Không ghi kép, không fallback. Không cần đổi 12 tool MCP, schema preset 1.0 hay định danh (name, revision).
 
-- [ ] **DB01 — Đóng băng hành vi bằng test** · Sau F06. Không đổi DB production. Dùng contract E cho lỗi mới, giữ hành vi cũ cho baseline.
+Hiện trạng trước chuyển đổi: store.py chọn data/presets.sqlite3 khi thiếu VFX_DATABASE_URL và tạo bảng lúc chạy. Bảng vfx_effect_versions có khóa (name, revision), config TEXT hoặc JSONB, created_at. Người đã dùng PostgreSQL chỉ cần nâng schema. Người cài mới không cần bước import.
 
-  Thêm test_store.py với thư mục tạm và cùng bộ tình huống cho PostgreSQL khi có VFX_TEST_DATABASE_URL. Dùng DB riêng cho test, không đọc URL production, không xóa bảng dùng chung. Nếu thiếu URL thì skip có lý do. Tạo fixture SQL theo DDL cũ, chèn hai revision của cùng preset. Test get bản cụ thể/latest, catalog, ghi mới với expected_revision=0, từ chối stale write và rollback khi lỗi. Dùng hai kết nối tranh ghi cùng revision, xác nhận đúng một thành công, không mất lịch sử. Trong CI thêm job PostgreSQL riêng với service tạm và bắt buộc thực thi test PG, không skip. Không cần tải MediaPipe.
+- [ ] **DB01 — PostgreSQL local, CI và test hành vi** · Sau F06.
 
-  **Đạt:** SQLite và PostgreSQL đều ghi đọc lại được sau khi đóng kết nối. Số bản sau race tăng đúng một. Ghi bằng chứng CI và cách chạy local trong README. Nếu cần thay đổi logic để sửa lỗi vừa phát hiện, tách PR sửa lỗi trước DB02.
+  Hỗ trợ PostgreSQL sẵn có hoặc Docker Compose tùy chọn cho WSL2. Chốt cùng major version trong local và CI. Compose dùng named volume, cổng chỉ bind loopback, healthcheck pg_isready, mật khẩu do người dùng cấp ngoài Git. Ghi rõ cách khởi động, dừng giữ volume và kết nối từ Codex MCP. Không tự thay đổi instance đang dùng.
 
-- [ ] **DB02 — Migration nền** · Sau DB01.
+  Thêm test_store.py và service PostgreSQL tạm trong GitHub Actions. VFX_TEST_DATABASE_URL chỉ trỏ DB test cô lập. scripts/check.sh vẫn bỏ URL runtime kế thừa. Truyền URL test đã kiểm tra thành VFX_DATABASE_URL riêng cho tiến trình con MCP stdio, không dựa vào tự động kế thừa env. Mỗi lượt dùng DB/schema riêng, không xóa dữ liệu ngoài fixture. CI phải lỗi nếu thiếu service hoặc skip integration. Lint và unit thuần không cần DB. Giữ smoke cũ trong giai đoạn chuyển tiếp đến DB03.
 
-  Một migration cho mỗi thay đổi logic, một head, không sửa migration đã merge. Ghi lệnh kiểm tra current/heads, backup, upgrade và rollback cho cả hai backend. Test khóa ngoại SQLite trên mọi connection ngay từ đây. Cập nhật lock của F06. Dùng SQLAlchemy Core + Alembic. Tạo revision nền tương thích DDL cũ, mapping JSONB ở PG, TEXT ở SQLite. Phân biệt ba trường hợp: DB trống → tạo mới, DB cũ đúng cấu trúc → xác minh khóa/cột/kiểu rồi tiếp nhận, cấu trúc khác → dừng kèm lỗi. Không stamp mù. Thêm lệnh kiểm tra version, upgrade và backup vào tài liệu. Không yêu cầu ORM hay viết lại model Pydantic. Bảo toàn cách serialize config và timezone dữ liệu cũ.
+  **Đạt:** test get revision/latest, catalog, expected_revision=0, stale write, rollback và mở lại kết nối. Hai transaction độc lập cùng ghi một revision, chỉ một thành công kể cả lần tạo đầu. Không tải MediaPipe. Ghi lệnh local và kiểm tra CI thật.
 
-  **Đạt:** upgrade hai lần không thay dữ liệu. So sánh khóa, created_at và config sau khi parse trước/sau nâng cấp trên cả hai DB. Fixture hỏng phải dừng trước thay đổi. Test phục hồi bản sao DB vào đường dẫn hoặc schema riêng. Không downgrade bằng DROP bảng preset cũ.
+- [ ] **DB02 — Alembic và import một lần** · Sau DB01.
 
-- [ ] **DB03 — Repository và transaction** · Sau DB02.
+  Dùng SQLAlchemy Core + Alembic, cập nhật lock. Một head, không sửa migration đã merge. Giữ config JSONB, khóa ghép và lịch sử. DB trống → tạo bảng. PostgreSQL cũ → kiểm tra khóa, kiểu, cột và dữ liệu trước khi tiếp nhận. Sai cấu trúc → dừng, không stamp mù. Không cast timestamp thiếu timezone theo múi giờ máy. Ghi rõ giả định UTC của SQLite và giữ nguyên thời điểm PG cũ. Dùng role migration riêng, runtime chỉ cần quyền thao tác dữ liệu.
 
-  Tách kết nối, transaction và truy vấn khỏi handler. Giữ save/get/catalog cho caller hiện tại, loại bỏ CREATE TABLE lặp trong đường đọc. DB local mới khởi tạo một lần, DB có dữ liệu cần upgrade có hướng dẫn rõ. Giữ khóa ghi PG/SQLite hoặc thay bằng cơ chế tương đương qua test race. Phân biệt lỗi not-found, conflict, validation và DB unavailable. Không fallback sang SQLite khi đã đặt URL mà kết nối PG lỗi. Không đưa DSN vào phản hồi/log.
+  CLI import riêng, mặc định dry-run, chỉ ghi khi có --apply. Mở bản sao SQLite ở mode=ro, không tạo file nếu thiếu. Kiểm tra cấu trúc, đọc đủ mọi revision, validate preset 1.0, giữ JSON gốc đã parse, tên, revision và created_at. Khóa trùng có nội dung và thời điểm tương đương thì bỏ qua. Khác nhau hoặc có dữ liệu lỗi thì báo khóa vi phạm và hủy toàn bộ, không tự đánh số lại. Một transaction cho cả lần import. Báo số đọc, thêm, bỏ qua, lỗi. Sau ghi, đối chiếu từng khóa nguồn với đích bằng JSON chuẩn hóa và timestamp. Giữ nguyên mọi hàng PG không liên quan.
 
-  **Đạt:** DB01 vẫn xanh, smoke từ checkout sạch chạy được. MCP đọc preset revision cũ khi latest đã đổi. Test DSN sai không tạo bản ghi local, lỗi không lộ password. Gỡ phiên bản ứng dụng mới bằng restore đã thử ở DB02.
+  **Đạt:** nâng schema hai lần không đổi dữ liệu. Test fixture trống, Unicode, nhiều revision, chạy import hai lần, xung đột giữa chừng, config hỏng, thiếu file và restore vào DB tạm. Dry-run không ghi. Hash bản sao nguồn không đổi. Không DROP bảng cũ để rollback.
+
+- [ ] **DB03 — Cắt chuyển runtime** · Sau DB02.
+
+  Bỏ nhánh SQLite, DDL trong store.database và các khóa dành cho SQLite khỏi runtime. Giữ save/get/catalog, dùng transaction và khóa PostgreSQL đã kiểm chứng ở DB01. Bootstrap yêu cầu VFX_DATABASE_URL hợp lệ, kiểm tra kết nối và version schema trước khi nhận request. Thiếu URL, DB lỗi hoặc schema cũ phải dừng với hướng dẫn an toàn qua stderr, không lộ DSN. Không tự migrate khi mở kết nối. Chuyển toàn bộ smoke lưu trữ sang PG, chỉ giữ fixture SQLite cho importer. Cập nhật setup, README, CI và tài liệu cấu hình MCP trong cùng PR.
+
+  **Đạt:** checkout sạch → khởi tạo PG → upgrade → chạy 12 tool. Tài khoản runtime không có quyền CREATE vẫn chạy. Thử thiếu URL, sai mật khẩu, DB offline và schema cũ đều không tạo file SQLite. Test cấm import sqlite3 trong đường runtime, trừ CLI chuyển đổi độc lập. Kiểm tra đọc lại revision cũ và ghi tiếp revision kế sau import.
+
+## Runbook cần bàn giao ở DB03
+
+1. Dừng writer và MCP. Ghi revision ứng dụng, backup SQLite bằng API backup nhất quán nếu có, pg_dump đích và thử pg_restore sang DB tạm. Giữ bản gốc.
+2. Kiểm tra Alembic current/heads, upgrade head. Nếu từng dùng SQLite, chạy dry-run rồi --apply trên bản sao. Đối chiếu số lượng, checksum và mở thử preset cũ.
+3. Cấp URL PostgreSQL cho tiến trình MCP, khởi động lại, smoke và render thử trước khi mở ghi. Không đưa credential vào repo hoặc log.
+4. Nếu lỗi trước khi mở ghi, quay về phiên bản ứng dụng và cấu hình cũ với bản sao đã kiểm tra. Nếu đã có ghi mới, dừng ghi và backup phần mới để đối soát trước khi phục hồi. Không ghi đè DB đang dùng hay tự động quay lại SQLite.

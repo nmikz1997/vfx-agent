@@ -18,7 +18,7 @@
 
 - [ ] **F03 — Cấu hình và lỗi** · Sau F02.
 
-  Một Settings có kiểu, khởi tạo tại bootstrap, truyền vào service. Ưu tiên override test/CLI → biến môi trường → mặc định. Giữ VFX_DATABASE_URL, tách VFX_TEST_DATABASE_URL. Khai báo root, timeout, giới hạn pixel/byte, số worker mặc định 1. Chỉ thêm pydantic-settings khi cần. Không đọc .env ở thư mục làm việc bất kỳ. Map exception ở biên MCP theo mục E. Giữ isError và hành vi tool cũ.
+  Một Settings có kiểu, khởi tạo tại bootstrap, truyền vào service. Ưu tiên override test/CLI → biến môi trường → mặc định. Tách VFX_DATABASE_URL và VFX_TEST_DATABASE_URL. Giữ tương thích đến DB02. DB03 bắt buộc URL PostgreSQL ở runtime, không đặt mặc định SQLite mới. Khai báo root, timeout, giới hạn pixel/byte, số worker mặc định 1. Chỉ thêm pydantic-settings khi cần. Không đọc .env ở thư mục làm việc bất kỳ. Map exception ở biên MCP theo mục E. Giữ isError và hành vi tool cũ.
 
   **Đạt:** test path traversal/symlink, cấu hình sai dừng sớm, DSN sai không fallback, không lộ secret trong repr/log/error. Không import GPU tại startup.
 
