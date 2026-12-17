@@ -7,3 +7,4 @@ models/
 *.mp4
 *.mov
 *.task
+data/

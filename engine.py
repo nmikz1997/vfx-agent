@@ -163,6 +163,7 @@ def render(
     auto=False,
     sound=True,
     encoder="libx264",
+    renderer=None,
 ):
     if not 0 <= start < end <= info(name)["seconds"] + 0.1 or not 0.02 <= size <= 1:
         raise ValueError("Invalid seconds or size")
@@ -259,7 +260,7 @@ def render(
                                 round(w * np.interp(t, ts, x)),
                                 round(h * np.interp(t, ts, y)),
                             )
-                            EFFECTS[effect](
+                            (renderer or EFFECTS[effect])(
                                 img,
                                 center,
                                 size * min(w, h) / 2,

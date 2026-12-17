@@ -44,3 +44,46 @@ Chép video vào input/ rồi nhắn Codex:
 ## Kiểm thử
 
 test_smoke.py tạo video giả trong thư mục tạm, kết nối MCP stdio thực, kiểm tra giới hạn file, trích ảnh, render cả hai plugin và xác nhận audio, thời lượng. Không cần GPU, key hoặc clip riêng.
+
+## Preset 1.0 — ghép lớp và lưu phiên bản
+
+Nếu đã cài bản đầu, chạy lại `bash setup.sh` và mở phiên Codex mới. Lần đầu, nhắn Codex từ thư mục repo:
+
+> Đọc fireball.json, gọi validate_preset rồi save_preset với expected_revision=0 nếu chưa tồn tại. Dùng render_preset trên clip.mp4 từ giây 1, preview trước.
+
+Preset mẫu nằm trên đĩa, không tự ghi vào DB. Tên là slug chữ thường. Mỗi lần lưu tạo một revision mới, không sửa lịch sử. Dùng list_presets để lấy revision hiện tại, get_preset để đọc bản cụ thể. Để phục hồi, đọc bản cũ rồi gọi save_preset với config đó và expected_revision bằng số mới nhất. Nếu xung đột, đọc lại trước khi quyết định. schema_version là định dạng dữ liệu, khác revision. preset_schema trả về JSON Schema, validate_preset kiểm tra thêm các ràng buộc giữa trường.
+
+Ví dụ đối số render_preset sau khi lưu mẫu và cài --hands:
+
+```json
+{
+  "name":"clip.mp4",
+  "preset":"fireball",
+  "revision":1,
+  "start":1,
+  "preview":true,
+  "overrides":{
+    "anchor.type":"hand",
+    "anchor.side":"right",
+    "anchor.offset_y":-0.18,
+    "components.core.color":"#0088FF",
+    "components.halo.color":"#1166FF",
+    "components.core.intensity":1.2,
+    "components.bolt.opacity":0.45
+  }
+}
+```
+
+- Overrides chỉ tồn tại cho lần gọi. Muốn lưu, chạy validate_preset với config và overrides rồi lưu kết quả. Chỉ dùng đường dẫn components.ID.thuộc_tính (không thêm params). Đổi loại, thêm hoặc xóa lớp bằng cách chỉnh config đầy đủ. Cố định revision khi render final.
+- Mỗi preset có 1–16 lớp theo thứ tự từ dưới lên, dùng chung anchor và seed. Năm loại là fire, smoke, lightning, sparks và glow. Thuật toán Python nằm trong composite.py, DB chỉ lưu JSON. Cùng seed, thứ tự và thời điểm cho cùng chuyển động. Blend hỗ trợ normal, screen và add. Các hiệu ứng là mô phỏng 2D cách điệu.
+- duration và delay tính bằng giây. animation là dãy [tỉ lệ thời gian sau delay, hệ số opacity] từ 0 đến 1 theo thứ tự tăng dần. size tính theo cạnh ngắn, scale nhân kích thước lớp. offset_x/y là tỉ lệ chiều rộng/cao. Mốc fixed dùng x/y, hand dùng landmark palm hoặc index, face và forehead tự theo dõi. Với object, gọi track_target trước và truyền track_id. Track chỉ định có ưu tiên cao hơn anchor. Hiệu ứng chỉ áp dụng trong đoạn đã chọn, video xuất vẫn giữ toàn bộ clip.
+- Mặc định lưu trong data/presets.sqlite3. Để dùng PostgreSQL, tạo database riêng rồi truyền biến VFX_DATABASE_URL cho tiến trình MCP. Ví dụ với dịch vụ PostgreSQL có sẵn, cấu hình thông tin đăng nhập qua ~/.pgpass và thêm đoạn sau vào ~/.codex/config.toml (dưới server vfx đã đăng ký):
+
+```toml
+[mcp_servers.vfx.env]
+VFX_DATABASE_URL = "postgresql://vfx@localhost:5432/vfx"
+```
+
+Khởi động lại Codex. Role cần quyền tạo bảng trong schema đích và đọc/ghi bảng vfx_effect_versions. PostgreSQL dùng JSONB. Hai backend không tự đồng bộ. Không đưa mật khẩu vào repo. Không xóa data/ khi dọn cache. Bản này chỉ lưu preset và lịch sử, chưa quản lý dự án hoặc hàng đợi render bằng DB.
+
+Chạy `.venv/bin/python test_presets.py` và `.venv/bin/python test_smoke.py` để kiểm tra renderer và MCP với SQLite tạm.

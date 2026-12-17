@@ -1,6 +1,7 @@
 """End-to-end smoke test using a temporary synthetic source, no private assets."""
 
 import asyncio
+import json
 import shutil
 import subprocess
 import sys
@@ -14,7 +15,14 @@ from mcp.client.stdio import stdio_client
 async def run():
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
-        for module in ["server.py", "engine.py", "effects.py"]:
+        for module in [
+            "server.py",
+            "engine.py",
+            "effects.py",
+            "store.py",
+            "schema.py",
+            "composite.py",
+        ]:
             shutil.copy(Path(__file__).with_name(module), root)
         (root / "input").mkdir()
         await asyncio.to_thread(
@@ -42,12 +50,41 @@ async def run():
                 assert not res.isError, res.content
                 return res
 
-            assert len((await session.list_tools()).tools) >= 6
+            assert len((await session.list_tools()).tools) >= 12
             assert (
                 await session.call_tool("inspect_video", {"name": "../test.mp4"})
             ).isError
             frames = await call("extract_frames", name="test.mp4", seconds=[0.1, 0.5])
             assert len(frames.content) == 2 and frames.content[0].type == "image"
+            cfg = json.loads(Path(__file__).with_name("fireball.json").read_text())
+            await call("preset_schema")
+            await call("validate_preset", config=cfg)
+            await call("save_preset", config=cfg, expected_revision=0)
+            assert (
+                await session.call_tool(
+                    "save_preset", {"config": cfg, "expected_revision": 0}
+                )
+            ).isError
+            cfg["size"] = 0.7
+            await call("save_preset", config=cfg, expected_revision=1)
+            await call("list_presets")
+            assert (
+                await call("get_preset", preset="fireball", revision=1)
+            ).structuredContent["config"]["size"] == 0.44
+            obj = await call(
+                "render_preset",
+                name="test.mp4",
+                preset="fireball",
+                start=0,
+                revision=1,
+                overrides={"components.core.color": "#0099FF"},
+            )
+            assert obj.structuredContent["painted_frames"] == 15
+            assert (
+                await call("get_preset", preset="fireball", revision=1)
+            ).structuredContent["config"]["components"][2]["params"][
+                "color"
+            ] == "#FF5600"
             for effect in ["orange", "magic_circle"]:
                 obj = await call(
                     "render_video",
