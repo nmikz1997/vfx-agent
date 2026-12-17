@@ -14,6 +14,7 @@ import engine as e
 import graph
 import jobs
 import masks
+import model_registry
 import plugins
 import projects as pj
 import store
@@ -287,6 +288,7 @@ for tool in [
     *pj.TOOLS,
     cache_control.prune_cache,
     plugins.list_plugins,
+    model_registry.list_models,
     jobs.enqueue_render,
     jobs.cancel_render,
     tl.check_hardware,
@@ -564,6 +566,26 @@ def inspect_timeline(project_id: str, revision: int) -> dict[str, object]:
     with connection() as db:
         m = pj.snapshot(db, project_id, revision)["manifest"]
     return timeline_view(m, project_id, revision)
+
+
+class Target(tl.Model):
+    id: str
+    target: Literal["index", "palm", "face", "forehead", "object"]
+    start: float = 0
+    side: Literal["Any", "Left", "Right"] = "Any"
+    box: list[float] | None = None
+
+
+@mcp.tool()
+def track_targets(name: str, targets: list[Target]) -> dict[str, object]:
+    """Track up to eight explicit targets independently. Use distinct hand sides or object boxes."""
+    if (
+        not 1 <= len(targets) <= 8
+        or len({t.id for t in targets}) != len(targets)
+        or any(not 1 <= len(t.id) <= 48 for t in targets)
+    ):
+        raise ValueError("Use 1–8 unique target IDs")
+    return {t.id: track_target(name, t.target, t.start, t.side, t.box) for t in targets}
 
 
 @mcp.tool()

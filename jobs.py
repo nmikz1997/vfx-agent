@@ -15,6 +15,7 @@ from psycopg.types.json import Jsonb
 import projects as pj
 import timeline as tl
 from database import connection
+from src.vfx_agent.domain.runtime import Settings, event
 
 
 def enqueue_render(
@@ -101,7 +102,7 @@ def supervise(job):
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
     )
-    deadline = time.monotonic() + 3600
+    deadline = time.monotonic() + Settings.load().timeout
     try:
         while child.poll() is None:
             with connection() as db:
@@ -132,6 +133,7 @@ def work_once():
     if not row:
         return False
     job = row["id"]
+    begin = time.monotonic()
     try:
         status, result = supervise(job)
     except (OSError, ValueError, RuntimeError):
@@ -142,6 +144,7 @@ def work_once():
         result=%s WHERE id=%s AND status='running'""",
             (status, Jsonb(result), job),
         )
+    sys.stderr.write(event(str(job), status, time.monotonic() - begin) + "\n")
     return True
 
 

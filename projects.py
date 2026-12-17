@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 from psycopg.types.json import Jsonb
 
 from database import connection
+from src.vfx_agent.domain.runtime import Fault
 
 
 def row(db, pid, lock=None, write=False):
@@ -14,15 +15,15 @@ def row(db, pid, lock=None, write=False):
         (UUID(pid),),
     ).fetchone()
     if not obj:
-        raise ValueError("NOT_FOUND")
+        raise Fault("NOT_FOUND")
     if lock is not None and obj["lock_version"] != lock:
-        raise ValueError(f"CONFLICT lock={obj['lock_version']}")
+        raise Fault("CONFLICT", current_lock_version=obj["lock_version"])
     return obj
 
 
 def active(obj):
     if obj["archived_at"]:
-        raise ValueError("ARCHIVED")
+        raise Fault("ARCHIVED")
 
 
 def validate(name, description):
@@ -144,7 +145,7 @@ def snapshot(db, pid, revision):
         (pid, revision),
     ).fetchone()
     if not v:
-        raise ValueError("Revision not found")
+        raise Fault("NOT_FOUND")
     return v
 
 
@@ -190,7 +191,7 @@ def append(db, pid, manifest, expected, parent=None):
     active(obj)
     head = obj["head_revision"] or 0
     if expected != head:
-        raise ValueError(f"CONFLICT revision={head}")
+        raise Fault("CONFLICT", current_revision=head)
     if parent is not None:
         snapshot(db, pid, parent)
     link(db, pid, manifest)

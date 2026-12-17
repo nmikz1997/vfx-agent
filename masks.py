@@ -8,6 +8,7 @@ import cv2 as cv
 import numpy as np
 from pydantic import Field
 
+import model_registry
 from schema import Model
 
 ROOT = Path(__file__).resolve().parent
@@ -77,7 +78,7 @@ class Matte:
         self.spec = spec
         self.last = None
         self.prev = None
-        path = model_path(spec)
+        model_path(spec)
         if spec.mode == "person":
             from mediapipe.python.solutions.selfie_segmentation import (
                 SelfieSegmentation,
@@ -85,7 +86,8 @@ class Matte:
 
             self.net = SelfieSegmentation(model_selection=0)
         elif spec.mode == "depth":
-            self.net = cv.dnn.readNetFromONNX(str(path))
+            with model_registry.locked("depth"):
+                self.net = cv.dnn.readNetFromONNX(str(model_path(spec)))
 
     def __call__(self, frame):
         h, w = frame.shape[:2]

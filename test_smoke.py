@@ -27,6 +27,7 @@ async def run():
             "timeline.py",
             "jobs.py",
             "masks.py",
+            "model_registry.py",
             "plugins.py",
             "gpu_blend.py",
             "cache_control.py",

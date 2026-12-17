@@ -59,8 +59,9 @@ jobs:
       - run: python -m pip install -r requirements.txt -c requirements.lock
       - run: bash scripts/check.sh test
       - run: python -m pip install -r requirements-dev.txt
-      - run: python -m mypy --strict src/vfx_agent/domain/contracts.py
-      - run: python -m coverage run --source=src.vfx_agent.domain.contracts,cache_control,masks -m unittest test_contracts
+      - run: python -m mypy --strict src/vfx_agent/domain/contracts.py src/vfx_agent/domain/runtime.py
+      - run: python scripts/contracts.py --check
+      - run: python -m coverage run --source=src.vfx_agent.domain.contracts,src.vfx_agent.domain.runtime,cache_control,masks -m unittest test_contracts
       - run: python -m coverage report --fail-under=65
       - run: python scripts/demo.py
 
@@ -80,6 +81,19 @@ jobs:
       - run: .venv/bin/python -c "import mediapipe"
       - run: bash scripts/selftest.sh
       - run: bash scripts/backup.sh
+      - name: Rehearse restore and render from clean media directory
+        run: |
+          ffmpeg -v error -f lavfi -i testsrc2=size=320x240:duration=1:rate=30 input/recovery.mp4
+          .venv/bin/python - <<'PY'
+          import server, projects, timeline, masks, numpy as np
+          mask=masks.Matte(masks.Holdout(mode="person"))
+          assert mask(np.zeros((240,320,3),np.uint8)).shape==(240,320,1)
+          pid=str(projects.create_project("Restore test")["id"])
+          clip=timeline.Clip(id="orange",effect="orange",start=0,end=1,points=[[0,.5,.5]])
+          server.save_project_version(pid,"recovery.mp4",[clip],0)
+          PY
+          backup=$(.venv/bin/python recovery.py)
+          .venv/bin/python recovery.py --verify "$backup" | grep '"rendered": true'
       - if: always()
         run: if test -f .env.vfx; then docker compose --env-file .env.vfx down -v; fi
 

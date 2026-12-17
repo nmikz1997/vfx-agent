@@ -2,6 +2,7 @@
 
 import json
 import math
+import shutil
 import subprocess as sp
 import uuid
 from contextlib import contextmanager
@@ -10,12 +11,15 @@ from pathlib import Path
 import cv2 as cv
 import numpy as np
 
+import model_registry
 from effects import EFFECTS
+from src.vfx_agent.domain.runtime import Fault, Settings
 
 ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "output"
 OUT.mkdir(exist_ok=True)
 cv.setNumThreads(2)
+SETTINGS = Settings.load()
 
 
 def source(name):
@@ -54,6 +58,7 @@ def info(name):
     w, h = stream["width"], stream["height"]
     if any(s.get("rotation", 0) % 180 for s in stream.get("side_data_list", [])):
         w, h = h, w
+    SETTINGS.validate_source(p.stat().st_size, w * h, float(obj["format"]["duration"]))
     return {
         "width": w,
         "height": h,
@@ -69,7 +74,7 @@ def frames(name, limit, fps, window=None):
     w, h = meta["width"], meta["height"]
     ratio = min(1, limit / min(w, h)) if limit else 1
     w, h = [2 * round(x * ratio / 2) for x in (w, h)]
-    if min(w, h) < 2 or w * h > 9000000:
+    if min(w, h) < 2 or w * h > SETTINGS.max_pixels:
         raise ValueError("Unsupported frame size")
     trim = (
         f"trim=start={window[0]}:end={window[1]},setpts=PTS-STARTPTS," if window else ""
@@ -106,6 +111,16 @@ def frames(name, limit, fps, window=None):
 
 
 def track(name, anchor="palm", side="Any", start=0):
+    with model_registry.locked("hand") as path:
+        if (
+            not path.is_file()
+            or model_registry.digest(path) != model_registry.HAND_HASH
+        ):
+            raise ValueError("Install verified hand weights with bash setup.sh --hands")
+        return hand_points(name, anchor, side, start)
+
+
+def hand_points(name, anchor, side, start):
     model = ROOT / "models/hand.task"
     if not model.is_file():
         raise RuntimeError("Run bash setup.sh --hands")
@@ -194,6 +209,8 @@ def render(
     )
     if OUT.is_symlink():
         raise ValueError("Invalid output folder")
+    if shutil.disk_usage(OUT).free < SETTINGS.min_free_mb * 1024**2:
+        raise Fault("RESOURCE_LIMIT")
     with frames(name, 480 if preview else None, fps, window) as (w, h, images):
         cmd = [
             "ffmpeg",

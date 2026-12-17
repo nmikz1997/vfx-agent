@@ -66,3 +66,33 @@ class Contracts(unittest.TestCase):
             cache_control.prune_cache(0, True)
             self.assertFalse(p.exists())
             self.assertTrue(edit.is_file())
+
+    def test_limits_and_error(self):
+        from src.vfx_agent.domain.runtime import Fault, Settings
+
+        with patch.dict("os.environ", VFX_MAX_BYTES="3000"):
+            self.assertEqual(Settings.load().max_bytes, 3000)
+            with self.assertRaises(Fault) as err:
+                Settings.load(max_bytes=2000).validate_source(2001, 2000, 1.0)
+            self.assertEqual(err.exception.error.code, "RESOURCE_LIMIT")
+            self.assertNotIn("VFX_MAX_BYTES", str(err.exception))
+
+    def test_enroll(self):
+        import model_registry as registry
+
+        with (
+            TemporaryDirectory() as d,
+            patch.object(registry, "ROOT", Path(d) / "models"),
+        ):
+            source = Path(d) / "test"
+            source.write_bytes(b"weights")
+            with self.assertRaises(ValueError):
+                registry.enroll("depth", source, "bad")
+            self.assertFalse(registry.list_models())
+            registry.enroll("depth", source, registry.digest(source))
+            with registry.locked("depth"), self.assertRaises(BlockingIOError):
+                registry.remove("depth", True)
+            registry.remove("depth", False)
+            self.assertTrue(registry.list_models())
+            registry.remove("depth", True)
+            self.assertFalse(registry.list_models())

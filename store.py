@@ -2,6 +2,7 @@ from psycopg.types.json import Jsonb
 
 from database import connection
 from schema import resolve
+from src.vfx_agent.domain.runtime import Fault
 
 
 def save(config, expected_revision):
@@ -13,7 +14,7 @@ def save(config, expected_revision):
             (preset.name,),
         ).fetchone()["n"]
         if current != expected_revision:
-            raise ValueError(f"Conflict: current revision {current}")
+            raise Fault("CONFLICT", current_revision=current)
         db.execute(
             "INSERT INTO vfx_effect_versions(name,revision,config) VALUES(%s,%s,%s)",
             (preset.name, current + 1, Jsonb(preset.model_dump())),
