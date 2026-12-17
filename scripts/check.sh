@@ -17,5 +17,7 @@ fi
 if [[ ${1:-all} != lint ]]; then
   unset VFX_DATABASE_URL PYTHONOPTIMIZE
   python -m unittest discover -p 'test_*.py'
+  if [[ -z "${VFX_TEST_DATABASE_URL:-}" ]]; then echo "Missing VFX_TEST_DATABASE_URL (isolated DB required)" >&2; exit 1; fi
+  VFX_DATABASE_URL="$VFX_TEST_DATABASE_URL" python manage.py upgrade
   python test_smoke.py
 fi

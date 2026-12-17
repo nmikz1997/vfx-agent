@@ -252,4 +252,7 @@ def render_preset(
 
 
 if __name__ == "__main__":
+    from database import check
+
+    check()
     mcp.run(transport="stdio")

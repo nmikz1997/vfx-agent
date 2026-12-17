@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -15,11 +16,13 @@ from mcp.client.stdio import stdio_client
 async def run():
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
+        shutil.copytree(Path(__file__).parent / "src", root / "src")
         for module in [
             "server.py",
             "engine.py",
             "effects.py",
             "store.py",
+            "database.py",
             "schema.py",
             "composite.py",
         ]:
@@ -40,7 +43,9 @@ async def run():
             check=True,
         )
         params = StdioServerParameters(
-            command=sys.executable, args=[str(root / "server.py")]
+            command=sys.executable,
+            env={"VFX_DATABASE_URL": os.environ["VFX_TEST_DATABASE_URL"]},
+            args=[str(root / "server.py")],
         )
         async with stdio_client(params) as streams, ClientSession(*streams) as session:
             await session.initialize()
@@ -56,7 +61,10 @@ async def run():
             ).isError
             frames = await call("extract_frames", name="test.mp4", seconds=[0.1, 0.5])
             assert len(frames.content) == 2 and frames.content[0].type == "image"
+            import uuid
+
             cfg = json.loads(Path(__file__).with_name("fireball.json").read_text())
+            cfg["name"] = "fx_" + uuid.uuid4().hex
             await call("preset_schema")
             await call("validate_preset", config=cfg)
             await call("save_preset", config=cfg, expected_revision=0)
@@ -69,19 +77,19 @@ async def run():
             await call("save_preset", config=cfg, expected_revision=1)
             await call("list_presets")
             assert (
-                await call("get_preset", preset="fireball", revision=1)
+                await call("get_preset", preset=cfg["name"], revision=1)
             ).structuredContent["config"]["size"] == 0.44
             obj = await call(
                 "render_preset",
                 name="test.mp4",
-                preset="fireball",
+                preset=cfg["name"],
                 start=0,
                 revision=1,
                 overrides={"components.core.color": "#0099FF"},
             )
             assert obj.structuredContent["painted_frames"] == 15
             assert (
-                await call("get_preset", preset="fireball", revision=1)
+                await call("get_preset", preset=cfg["name"], revision=1)
             ).structuredContent["config"]["components"][2]["params"][
                 "color"
             ] == "#FF5600"
