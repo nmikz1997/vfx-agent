@@ -2,6 +2,7 @@
 
 import json
 import math
+import shutil
 import subprocess as sp
 import uuid
 from contextlib import contextmanager
@@ -10,12 +11,15 @@ from pathlib import Path
 import cv2 as cv
 import numpy as np
 
+import model_registry
 from effects import EFFECTS
+from src.vfx_agent.domain.runtime import Fault, Settings
 
 ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "output"
 OUT.mkdir(exist_ok=True)
 cv.setNumThreads(2)
+SETTINGS = Settings.load()
 
 
 def source(name):
@@ -54,23 +58,30 @@ def info(name):
     w, h = stream["width"], stream["height"]
     if any(s.get("rotation", 0) % 180 for s in stream.get("side_data_list", [])):
         w, h = h, w
+    SETTINGS.validate_source(p.stat().st_size, w * h, float(obj["format"]["duration"]))
     return {
         "width": w,
         "height": h,
         "seconds": float(obj["format"]["duration"]),
         "audio": any(s["codec_type"] == "audio" for s in obj["streams"]),
         "fps": stream["avg_frame_rate"],
+        "frame_count": int(stream["nb_frames"])
+        if stream.get("nb_frames", "").isdigit()
+        else None,
     }
 
 
 @contextmanager
-def frames(name, limit, fps):
+def frames(name, limit, fps, window=None):
     meta = info(name)
     w, h = meta["width"], meta["height"]
     ratio = min(1, limit / min(w, h)) if limit else 1
     w, h = [2 * round(x * ratio / 2) for x in (w, h)]
-    if min(w, h) < 2 or w * h > 9000000:
+    if min(w, h) < 2 or w * h > SETTINGS.max_pixels:
         raise ValueError("Unsupported frame size")
+    trim = (
+        f"trim=start={window[0]}:end={window[1]},setpts=PTS-STARTPTS," if window else ""
+    )
     cmd = [
         "ffmpeg",
         "-v",
@@ -80,7 +91,9 @@ def frames(name, limit, fps):
         str(source(name)),
         "-an",
         "-vf",
-        f"fps={fps},scale={w}:{h}",
+        f"fps={fps},{trim}scale={w}:{h}",
+        "-vsync",
+        "0",
         "-pix_fmt",
         "bgr24",
         "-f",
@@ -103,6 +116,16 @@ def frames(name, limit, fps):
 
 
 def track(name, anchor="palm", side="Any", start=0):
+    with model_registry.locked("hand") as path:
+        if (
+            not path.is_file()
+            or model_registry.digest(path) != model_registry.HAND_HASH
+        ):
+            raise ValueError("Install verified hand weights with bash setup.sh --hands")
+        return hand_points(name, anchor, side, start)
+
+
+def hand_points(name, anchor, side, start):
     model = ROOT / "models/hand.task"
     if not model.is_file():
         raise RuntimeError("Run bash setup.sh --hands")
@@ -151,6 +174,20 @@ def track(name, anchor="palm", side="Any", start=0):
     return pts
 
 
+def render_path(effect, preview, temporary_id):
+    out = (
+        OUT
+        / f"{effect}-{'preview' if preview else 'final'}-{uuid.uuid4().hex[:10]}.mp4"
+    )
+    if temporary_id:
+        out = OUT / f".render-{uuid.UUID(str(temporary_id)).hex}.mp4"
+    if OUT.is_symlink():
+        raise ValueError("Invalid output folder")
+    if shutil.disk_usage(OUT).free < SETTINGS.min_free_mb * 1024**2:
+        raise Fault("RESOURCE_LIMIT")
+    return out
+
+
 def render(
     name,
     effect,
@@ -164,6 +201,8 @@ def render(
     sound=True,
     encoder="libx264",
     renderer=None,
+    window=None,
+    temporary_id=None,
 ):
     if not 0 <= start < end <= info(name)["seconds"] + 0.1 or not 0.02 <= size <= 1:
         raise ValueError("Invalid seconds or size")
@@ -184,13 +223,8 @@ def render(
     if np.any(np.diff(ts) <= 0):
         raise ValueError("Times must increase strictly")
     fps = 15 if preview else 30
-    out = (
-        OUT
-        / f"{effect}-{'preview' if preview else 'final'}-{uuid.uuid4().hex[:10]}.mp4"
-    )
-    if OUT.is_symlink():
-        raise ValueError("Invalid output folder")
-    with frames(name, 480 if preview else None, fps) as (w, h, images):
+    out = render_path(effect, preview, temporary_id)
+    with frames(name, 480 if preview else None, fps, window) as (w, h, images):
         cmd = [
             "ffmpeg",
             "-nostdin",
@@ -225,7 +259,7 @@ def render(
                 "-shortest",
             ]
         else:
-            cmd += ["-map", "1:a:0?"]
+            cmd += ["-an"] if window else ["-map", "1:a:0?"]
         cmd += [
             "-c:v",
             encoder,
@@ -245,7 +279,7 @@ def render(
         try:
             with sp.Popen(cmd + [str(out)], stdin=sp.PIPE) as proc:
                 for i, img in enumerate(images):
-                    t = i / fps
+                    t = (i + (math.ceil(window[0] * fps - 1e-8) if window else 0)) / fps
                     if start <= t < end:
                         j = np.searchsorted(ts, t)
                         if (

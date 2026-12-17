@@ -1,5 +1,6 @@
 """Render local RGBA tiles with time-based seeded motion."""
 
+import os
 from math import cos, sin, tau
 
 import cv2 as cv
@@ -104,6 +105,11 @@ def compose(preset):
                 flags=cv.WARP_INVERSE_MAP | cv.INTER_LINEAR,
             )
             dst = frame[y0:y1, x0:x1]
+            if os.getenv("VFX_BLEND") == "egl":
+                from gpu_blend import blend
+
+                blend(dst, img, opacity, c.blend_mode)
+                continue
             alpha = img[:, :, 3:] * opacity
             rgb = img[:, :, :3]
             if c.blend_mode == "normal":

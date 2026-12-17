@@ -43,16 +43,34 @@ def violations(path: Path):
     if path.suffix != ".py" or not path.is_file() or path.is_symlink():
         return
     banned = BLOCKED_IMPORTS.get(path.stem, set())
+    if "domain" in path.parts:
+        banned = banned | {
+            "infrastructure",
+            "engine",
+            "application",
+            "adapters",
+            "plugins",
+            "server",
+            "database",
+            "store",
+            "psycopg",
+            "mcp",
+            "cv2",
+        }
+    if path.name != "manage.py" and not path.name.startswith("test_"):
+        banned = banned | {"sqlite3"}
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             names = [a.name for a in node.names]
         elif isinstance(node, ast.ImportFrom):
-            names = [node.module] if node.module else [a.name for a in node.names]
+            names = [node.module] if node.module else []
+            if not node.module or node.module.endswith("vfx_agent"):
+                names.extend(a.name for a in node.names)
         else:
             continue
         for module in names:
-            if module.split(".")[0] in banned:
+            if set(module.split(".")) & banned:
                 yield f"{path}:{node.lineno}: {path.stem} must not import {module}"
 
 

@@ -17,3 +17,7 @@ data/
 *.wav
 *.webm
 *.mkv
+
+.coverage*
+.mypy_cache/
+*.dump
