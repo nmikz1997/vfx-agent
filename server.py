@@ -14,6 +14,7 @@ import engine as e
 import graph
 import jobs
 import masks
+import plugins
 import projects as pj
 import store
 import timeline as tl
@@ -285,6 +286,7 @@ def render_preset(
 for tool in [
     *pj.TOOLS,
     cache_control.prune_cache,
+    plugins.list_plugins,
     jobs.enqueue_render,
     jobs.cancel_render,
     tl.check_hardware,
@@ -311,6 +313,10 @@ def attach_asset(
 def freeze(name, c, duration):
     offsets = c.offset_x, c.offset_y
     c = c.model_copy(deep=True)
+    if (c.effect == "plugin") != (c.plugin is not None):
+        raise ValueError("Plugin metadata required only for plugin effects")
+    if c.plugin:
+        plugins.approved(c.plugin)
     if c.holdout:
         masks.model_path(c.holdout)
         if c.holdout.mode == "box":

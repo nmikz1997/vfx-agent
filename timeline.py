@@ -19,13 +19,15 @@ import cache_control
 import engine as e
 import masks
 import particles
+import plugins
 from composite import compose
 from schema import Model, resolve
 
 
 class Clip(Model):
     id: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,48}$")
-    effect: Literal["magic_circle", "orange", "preset", "particles"]
+    effect: Literal["magic_circle", "orange", "preset", "particles", "plugin"]
+    plugin: plugins.Plugin | None = None
     seed: int = Field(default=42, ge=0, le=4294967295)
     start: float = Field(ge=0)
     end: float = Field(gt=0)
@@ -126,6 +128,8 @@ def painter(layer):
         if c.effect == "preset"
         else particles.emitter(c.seed)
         if c.effect == "particles"
+        else plugins.draw_plugin(c.plugin)
+        if c.effect == "plugin"
         else e.EFFECTS[c.effect]
     )
 
@@ -216,7 +220,16 @@ def visuals(m, preview, encoder, start, end):
         if layer["clip"]["end"] > start and layer["clip"]["start"] < end
     ]
     payload = json.dumps(
-        ["range-v1", fields, preview, encoder, start, end], sort_keys=True
+        [
+            "range-v2",
+            os.getenv("VFX_BLEND", "cpu"),
+            fields,
+            preview,
+            encoder,
+            start,
+            end,
+        ],
+        sort_keys=True,
     )
     key = hashlib.sha256(payload.encode()).hexdigest()
     cache = e.OUT / ("cache-" + key + ".mp4")

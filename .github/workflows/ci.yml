@@ -82,3 +82,19 @@ jobs:
       - run: bash scripts/backup.sh
       - if: always()
         run: if test -f .env.vfx; then docker compose --env-file .env.vfx down -v; fi
+
+  extras:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1-mesa-dri libgl1
+      - run: python -m pip install -r requirements.txt -c requirements.lock -r requirements-gpu.txt
+      - run: VFX_TEST_EGL=1 python -m unittest test_gpu
+      - run: docker build -t vfx-crystal:local sandbox/
+      - run: VFX_TEST_SANDBOX=1 python -m unittest test_plugins
