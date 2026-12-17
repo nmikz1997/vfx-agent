@@ -23,6 +23,8 @@ async def run():
             "effects.py",
             "store.py",
             "database.py",
+            "projects.py",
+            "timeline.py",
             "schema.py",
             "composite.py",
         ]:
@@ -110,7 +112,95 @@ async def run():
                     and data["painted_frames"] >= 15
                 ), data
                 assert (root / "output" / data["file"]).exists()
+
+            await check_projects(session, call, cfg)
         print("MCP smoke test passed")
+
+
+async def check_projects(session, call, cfg):
+    async def result(tool, **kwargs):
+        return (await call(tool, **kwargs)).structuredContent
+
+    project = await result("create_project", name="Smoke")
+    pid = project["id"]
+    v = await result(
+        "save_project_version",
+        project_id=pid,
+        name="test.mp4",
+        expected_revision=0,
+        layers=[
+            {
+                "id": "a",
+                "effect": "orange",
+                "start": 0,
+                "end": 1,
+                "points": [[0, 0.5, 0.5]],
+                "cue": "pop",
+            },
+            {
+                "id": "b",
+                "effect": "preset",
+                "start": 0,
+                "end": 1,
+                "preset": cfg["name"],
+            },
+        ],
+    )
+    assert v["head_revision"] == 1
+    one = await result("render_project_version", project_id=pid, revision=1)
+    assert one["audio"]
+    await call(
+        "remix_project",
+        project_id=pid,
+        expected_revision=1,
+        base_revision=1,
+        audio={"gain": 0.1},
+    )
+    two = await result("render_project_version", project_id=pid, revision=2)
+    assert two["visual_cache_hit"]
+    await call(
+        "contact_sheet",
+        name="test.mp4",
+        seconds=[0.25],
+        compare_with=two["file"],
+    )
+    branch = await result(
+        "duplicate_project",
+        source_project_id=pid,
+        source_revision=1,
+        name="copy",
+    )
+    assert branch["id"] != pid
+    restored = await result(
+        "restore_project_version",
+        project_id=pid,
+        revision=1,
+        expected_revision=2,
+    )
+    assert restored["head_revision"] == 3
+    assert (
+        await session.call_tool(
+            "restore_project_version",
+            {"project_id": pid, "revision": 1, "expected_revision": 2},
+        )
+    ).isError
+    published = await result(
+        "publish_project_version",
+        project_id=pid,
+        revision=1,
+        expected_lock_version=restored["lock_version"],
+    )
+    archived = await result(
+        "archive_project",
+        project_id=pid,
+        expected_lock_version=published["lock_version"],
+    )
+    assert archived["archived_at"]
+    await call(
+        "restore_project",
+        project_id=pid,
+        expected_lock_version=archived["lock_version"],
+    )
 
 
 if __name__ == "__main__":

@@ -1,13 +1,20 @@
 import hashlib
 import json
 import subprocess
+import uuid
 from typing import Literal
 
+import cv2 as cv
+import numpy as np
 from mcp.server.fastmcp import FastMCP, Image
+from psycopg.types.json import Jsonb
 
 import engine as e
+import projects as pj
 import store
+import timeline as tl
 from composite import compose
+from database import connection
 from schema import Preset, resolve
 
 mcp = FastMCP("vfx")
@@ -75,7 +82,7 @@ def list_effects() -> list[str]:
 
 def fingerprint(name):
     p = e.source(name)
-    return [name, p.stat().st_size, p.stat().st_mtime_ns]
+    return [name, tl.digest(p)]
 
 
 @mcp.tool()
@@ -249,6 +256,190 @@ def render_preset(
         "revision": entry["revision"],
         "track_id": track_id,
     }
+
+
+for tool in [*pj.TOOLS, tl.check_hardware]:
+    mcp.tool()(tool)
+
+
+@mcp.tool()
+def attach_asset(
+    project_id: str, name: str, expected_lock_version: int
+) -> dict[str, object]:
+    """Link a local video by hash and name; media stays on disk."""
+    asset = tl.asset(name)
+    with connection() as db:
+        pj.active(pj.row(db, project_id, expected_lock_version, True))
+        if pj.link(db, project_id, asset):
+            db.execute(
+                "UPDATE projects SET lock_version=lock_version+1,updated_at=now() WHERE id=%s",
+                (project_id,),
+            )
+        return pj.row(db, project_id)
+
+
+def freeze(name, c, duration):
+    if not c.start < c.end <= duration + 0.001:
+        raise ValueError("Layer outside source")
+    config = None
+    if c.effect == "preset":
+        entry = store.get(c.preset, c.revision)
+        cfg = resolve(entry["config"], c.overrides)
+        c.revision = entry["revision"]
+        config = cfg.model_dump()
+        c.size = cfg.size
+        a = cfg.anchor
+        if not c.track_id and not c.points:
+            if a.type == "fixed":
+                c.points = [[c.start, a.x, a.y]]
+            elif a.type == "object":
+                raise ValueError("Supply track_id or points")
+            else:
+                c.track_id = track_target(
+                    name,
+                    a.landmark if a.type == "hand" else a.type,
+                    c.start,
+                    a.side.title(),
+                )["track_id"]
+    if c.points:
+        tl.validate_points(c.points)
+    pts = coordinates(name, c.points, c.track_id, c.offset_x, c.offset_y)
+    tl.validate_points(pts)
+    return {"id": c.id, "clip": c.model_dump(), "config": config, "points": pts}
+
+
+@mcp.tool()
+def save_project_version(
+    project_id: str,
+    name: str,
+    layers: list[tl.Clip],
+    expected_revision: int,
+    audio: tl.Mix | None = None,
+    base_revision: int | None = None,
+) -> dict[str, object]:
+    """Save complete edit for one video. Use unique layer IDs, times in seconds, points [[sec,x,y]] or track_id. First expected_revision=0."""
+    if not 1 <= len(layers) <= 16 or len({c.id for c in layers}) != len(layers):
+        raise ValueError("Use 1-16 unique layer IDs")
+    meta = e.info(name)
+    m = {
+        **tl.asset(name),
+        "renderer": "studio-1",
+        "schema_version": "1.0",
+        "duration": meta["seconds"],
+        "audio_source": meta["audio"],
+        "audio": (audio or tl.Mix()).model_dump(),
+    }
+    m["layers"] = [
+        freeze(name, c, meta["seconds"])
+        for c in sorted(layers, key=lambda c: (c.z, c.id))
+    ]
+    with connection() as db:
+        return pj.append(db, project_id, m, expected_revision, base_revision)
+
+
+@mcp.tool()
+def remix_project(
+    project_id: str,
+    base_revision: int,
+    expected_revision: int,
+    audio: tl.Mix | None = None,
+    layer_id: str = "",
+    overrides: dict | None = None,
+) -> dict[str, object]:
+    """Save a new revision with different audio or preset component overrides. Preserve frozen tracks."""
+    data = pj.open_project(project_id, base_revision)["manifest"]
+    if audio:
+        data["audio"] = audio.model_dump()
+    if overrides:
+        layer = next((x for x in data["layers"] if x["id"] == layer_id), None)
+        if (
+            not layer
+            or not layer["config"]
+            or not all(k.startswith("components.") for k in overrides)
+        ):
+            raise ValueError("Use preset layer with components.ID.property overrides")
+        layer["config"] = resolve(layer["config"], overrides).model_dump()
+        layer["clip"]["overrides"].update(overrides)
+    if not (audio or overrides):
+        raise ValueError("Empty remix")
+    with connection() as db:
+        return pj.append(db, project_id, data, expected_revision, base_revision)
+
+
+@mcp.tool()
+def render_project_version(
+    project_id: str,
+    revision: int,
+    profile: Literal["preview", "final"] = "preview",
+    encoder: Literal["libx264", "h264_nvenc", "auto"] = "libx264",
+    start: float = 0,
+    end: float | None = None,
+) -> dict[str, object]:
+    """Render a pinned snapshot, optionally trim output to [start,end) in seconds."""
+    job = uuid.uuid4()
+    with connection() as db:
+        pj.active(pj.row(db, project_id, write=True))
+        manifest = pj.snapshot(db, project_id, revision)["manifest"]
+        db.execute(
+            "INSERT INTO render_jobs(id,project_id,revision,status,profile) VALUES(%s,%s,%s,'running',%s)",
+            (job, project_id, revision, profile),
+        )
+    try:
+        result = tl.export(manifest, profile == "preview", encoder, start, end)
+    except BaseException:
+        with connection() as db:
+            db.execute("UPDATE render_jobs SET status='failed' WHERE id=%s", (job,))
+        raise
+    with connection() as db:
+        db.execute(
+            "UPDATE render_jobs SET status='succeeded',result=%s WHERE id=%s",
+            (Jsonb(result), job),
+        )
+    return {"job_id": str(job), "revision": revision, **result}
+
+
+@mcp.tool()
+def list_render_jobs(project_id: str) -> list[dict[str, object]]:
+    """Show last 30 render jobs for a project."""
+    with connection() as db:
+        return db.execute(
+            "SELECT * FROM render_jobs WHERE project_id=%s ORDER BY created_at DESC LIMIT 30",
+            (project_id,),
+        ).fetchall()
+
+
+@mcp.tool()
+def contact_sheet(name: str, seconds: list[float], compare_with: str = "") -> Image:
+    """Review up to 8 frames. Optional second video appears below, at same timestamps."""
+    img = tl.sheet(name, seconds)
+    if compare_with:
+        img = np.vstack([img, tl.sheet(compare_with, seconds)])
+    return Image(data=cv.imencode(".jpg", img)[1].tobytes(), format="jpeg")
+
+
+@mcp.tool()
+def correct_track(
+    name: str, track_id: str, points: list[list[float]]
+) -> dict[str, object]:
+    """Replace samples within the supplied time interval with manual normalized keyframes."""
+    tl.validate_points(points)
+    old = coordinates(name, None, track_id, 0, 0)
+    ts = np.array(points)
+
+    def corrected(t):
+        return [t, *[float(np.interp(t, ts[:, 0], k)) for k in ts.T[1:]]]
+
+    values = {p[0]: p for p in old if not points[0][0] <= p[0] <= points[-1][0]}
+    values.update(
+        {t: corrected(t) for t in np.arange(points[0][0], points[-1][0], 1 / 15)}
+    )
+    values.update({p[0]: p for p in points})
+    result = [values[k] for k in sorted(values)]
+    tl.validate_points(result)
+    new_id = uuid.uuid4().hex[:24]
+    with (e.OUT / (new_id + ".json")).open("x") as out:
+        json.dump({"source": fingerprint(name), "points": result}, out)
+    return {"track_id": new_id, "count": len(result)}
 
 
 if __name__ == "__main__":

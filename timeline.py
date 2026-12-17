@@ -1,0 +1,285 @@
+"""One source, ordered layers, cached visuals and independent audio."""
+
+import hashlib
+import json
+import os
+import subprocess as sp
+import uuid
+from pathlib import Path
+from typing import Literal
+
+import cv2 as cv
+import numpy as np
+from pydantic import Field
+
+import engine as e
+from composite import compose
+from schema import Model, resolve
+
+
+class Clip(Model):
+    id: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,48}$")
+    effect: Literal["magic_circle", "orange", "preset"]
+    start: float = Field(ge=0)
+    end: float = Field(gt=0)
+    z: int = 0
+    size: float = Field(default=0.28, ge=0.02, le=1)
+    color: Literal["amber", "blue", "purple"] = "amber"
+    track_id: str = ""
+    points: list[list[float]] = Field(default_factory=list, max_length=50000)
+    offset_x: float = Field(default=0, ge=-1, le=1)
+    offset_y: float = Field(default=0, ge=-1, le=1)
+    preset: str = ""
+    revision: int | None = None
+    overrides: dict = Field(default_factory=dict)
+    cue: Literal["pop", "cast", "none"] = "none"
+
+
+class Mix(Model):
+    volume: float = Field(default=1, ge=0, le=2)
+    gain: float = Field(default=0.25, ge=0, le=0.8)
+
+
+def digest(path: Path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def asset(name):
+    p = e.source(name)
+    return {"name": name, "sha256": digest(p), "bytes": p.stat().st_size}
+
+
+def validate_points(points):
+    a = np.array(points, float)
+    if (
+        not points
+        or a.ndim != 2
+        or a.shape[1] != 3
+        or not np.isfinite(a).all()
+        or (np.diff(a[:, 0]) <= 0).any()
+        or a[0, 0] < 0
+        or (a[:, 1:] < 0).any()
+        or (a[:, 1:] > 1).any()
+    ):
+        raise ValueError(
+            "Expected increasing [seconds,x,y] with normalized coordinates"
+        )
+
+
+def painter(layer):
+    c = Clip.model_validate(layer["clip"])
+    xs = np.array(layer["points"])
+    times, x, y = xs.T
+    draw = (
+        compose(resolve(layer["config"]))
+        if c.effect == "preset"
+        else e.EFFECTS[c.effect]
+    )
+
+    def paint(img, t):
+        if not c.start <= t < c.end:
+            return
+        j = times.searchsorted(t)
+        if (
+            c.track_id
+            and min(
+                abs(t - times[max(j - 1, 0)]), abs(t - times[min(j, len(times) - 1)])
+            )
+            > 0.14
+        ):
+            return
+        h, w = img.shape[:2]
+        center = (round(w * np.interp(t, times, x)), round(h * np.interp(t, times, y)))
+        draw(img, center, c.size * min(h, w) / 2, t - c.start, c.end - t, c.color)
+
+    return paint
+
+
+def probe_nvenc():
+    cmd = [
+        "ffmpeg",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=s=320x240:r=1:d=1",
+        "-c:v",
+        "h264_nvenc",
+        "-f",
+        "null",
+        "-",
+    ]
+    return sp.run(cmd, capture_output=True, timeout=15).returncode == 0
+
+
+def check_hardware() -> dict[str, object]:
+    """Run a real NVENC probe; does not enable GPU processing of pixels."""
+    return {
+        "nvenc": probe_nvenc(),
+        "cpu_threads": os.cpu_count(),
+        "ffmpeg": sp.check_output(["ffmpeg", "-version"], text=True).splitlines()[0],
+    }
+
+
+def visuals(m, preview, encoder):
+    if e.OUT.is_symlink():
+        raise ValueError("Unsafe output")
+    fields = {k: m[k] for k in ["sha256", "renderer", "layers"]}
+    payload = json.dumps([fields, preview, encoder], sort_keys=True)
+    key = hashlib.sha256(payload.encode()).hexdigest()
+    cache = e.OUT / ("cache-" + key + ".mp4")
+    checksum = cache.with_suffix(".sha256")
+    if cache.is_symlink() or checksum.is_symlink():
+        raise ValueError("Invalid cache path")
+    if cache.is_file() and checksum.is_file() and digest(cache) == checksum.read_text():
+        return cache, True
+    layers = [painter(item) for item in m["layers"]]
+
+    def draw(img, center, r, t, left, color):
+        for paint in layers:
+            paint(img, t)
+
+    data = e.render(
+        m["name"],
+        "timeline",
+        [[0, 0.5, 0.5]],
+        0,
+        m["duration"],
+        preview=preview,
+        sound=False,
+        encoder=encoder,
+        renderer=draw,
+    )
+    temp = e.OUT / data["file"]
+    temp.replace(cache)
+    checksum.write_text(digest(cache))
+    return cache, False
+
+
+def audio(m, start, end):
+    mix = Mix.model_validate(m["audio"])
+    filters = [
+        "[1:a:0]aresample=48000,apad,volume=" + str(mix.volume) + "[base]"
+        if m["audio_source"]
+        else "anullsrc=r=48000:cl=stereo[base]"
+    ]
+    pads = ["[base]"]
+    for i, layer in enumerate(m["layers"]):
+        c = Clip.model_validate(layer["clip"])
+        if c.cue == "none":
+            continue
+        hz = "180+1200*t" if c.cue == "pop" else "78+160*exp(-14*t)"
+        filters.append(
+            f"aevalsrc={mix.gain}*sin(2*PI*({hz})*t)*exp(-8*t):s=48000:d=0.7,adelay={round(c.start * 48000)}S:all=1[a{i}]"
+        )
+        pads.append(f"[a{i}]")
+    filters.append(
+        "".join(pads)
+        + f"amix=inputs={len(pads)}:normalize=0:duration=first,atrim=start={start}:end={end},asetpts=PTS-STARTPTS,alimiter=level=0:latency=1[mix]"
+    )
+    return ";".join(filters)
+
+
+def export(m, preview, encoder, start=0, end=None):
+    if m["renderer"] != "studio-1":
+        raise ValueError("DEPENDENCY_MISSING")
+    if asset(m["name"])["sha256"] != m["sha256"]:
+        raise ValueError("ASSET_CHANGED")
+    end = m["duration"] if end is None else end
+    if not 0 <= start < end <= m["duration"]:
+        raise ValueError("Invalid range")
+    if encoder == "auto":
+        encoder = "h264_nvenc" if probe_nvenc() else "libx264"
+    source, hit = visuals(m, preview, encoder)
+    out = e.OUT / f"edit-{uuid.uuid4().hex}.mp4"
+    cmd = [
+        "ffmpeg",
+        "-v",
+        "error",
+        "-nostdin",
+        "-n",
+        "-i",
+        str(source),
+        "-i",
+        str(e.source(m["name"])),
+        "-filter_complex",
+        audio(m, start, end),
+        "-map",
+        "0:v",
+        "-map",
+        "[mix]",
+    ]
+    if start or end < m["duration"]:
+        cmd += [
+            "-vf",
+            f"trim=start={start}:end={end},setpts=PTS-STARTPTS",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+        ]
+    else:
+        cmd += ["-c:v", "copy"]
+    try:
+        sp.run(
+            [*cmd, "-c:a", "aac", "-movflags", "+faststart", str(out)],
+            check=True,
+            timeout=600,
+        )
+        meta = e.info(out.name)
+        if abs(meta["seconds"] - (end - start)) > 0.16:
+            raise RuntimeError("Duration mismatch")
+    except BaseException:
+        out.unlink(missing_ok=True)
+        raise
+    return {
+        "file": out.name,
+        "sha256": digest(out),
+        "visual_cache_hit": hit,
+        "offset": start,
+        "visual_encoder": encoder,
+        **meta,
+    }
+
+
+def sheet(name, seconds):
+    if not 1 <= len(seconds) <= 8:
+        raise ValueError("1-8 timestamps required")
+    frames = []
+    for s in seconds:
+        if not 0 <= s < e.info(name)["seconds"]:
+            raise ValueError("Invalid timestamp")
+        data = sp.check_output(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-ss",
+                str(s),
+                "-i",
+                str(e.source(name)),
+                "-frames:v",
+                "1",
+                "-vf",
+                "scale=300:340:force_original_aspect_ratio=decrease,pad=300:340:(ow-iw)/2:(oh-ih)/2",
+                "-f",
+                "image2pipe",
+                "-vcodec",
+                "mjpeg",
+                "-",
+            ],
+            timeout=30,
+        )
+        if not data:
+            raise ValueError("Try an earlier timestamp")
+        frame = cv.imdecode(np.frombuffer(data, np.uint8), 1)
+        cv.rectangle(frame, (0, 310), (300, 340), (0, 0, 0), -1)
+        cv.putText(
+            frame, f"{s:.3f}s", (10, 332), 0, 0.6, (255, 255, 255), 1, cv.LINE_AA
+        )
+        frames.append(frame)
+    while len(frames) % min(4, len(seconds)):
+        frames.append(np.zeros_like(frames[0]))
+    return np.vstack([np.hstack(frames[i : i + 4]) for i in range(0, len(frames), 4)])
