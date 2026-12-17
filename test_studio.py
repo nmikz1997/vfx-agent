@@ -45,3 +45,17 @@ class Studio(unittest.TestCase):
         np.testing.assert_array_equal(frame(draw, 1.2), ref)
         np.testing.assert_array_equal(frame(emitter(10), 1.2), ref)
         self.assertFalse(np.array_equal(frame(emitter(11), 1.2), ref))
+
+    def test_graph_pixel_parity(self):
+        from composite import compose
+
+        cfg = json.loads(Path(__file__).with_name("fireball.json").read_text())
+        g = graph.Graph.model_validate(graph.preset_to_graph(cfg))
+        for t in [0.1, 0.5, 0.63, 0.85]:
+            a = np.full((120, 160, 3), 25, np.uint8)
+            b = a.copy()
+            compose(graph.resolve(cfg))(a, (80, 60), 60, t, 1 - t, "amber")
+            compose(graph.resolve(graph.compile_graph(g)))(
+                b, (80, 60), 60, t, 1 - t, "amber"
+            )
+            np.testing.assert_array_equal(a, b)

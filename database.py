@@ -36,7 +36,7 @@ def check():
     with connection() as db:
         try:
             if db.execute("SELECT version_num FROM alembic_version").fetchall() != [
-                {"version_num": "0002"}
+                {"version_num": "0003"}
             ]:
                 raise RuntimeError("Unexpected database schema")
         except psycopg.errors.UndefinedTable:

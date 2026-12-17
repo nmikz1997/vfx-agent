@@ -90,7 +90,7 @@ def execute(job):
     if checksum(m) != r["manifest_hash"]:
         raise ValueError("Manifest changed")
     result = tl.export(
-        m, row["profile"] == "preview", r["encoder"], r["start"], r["end"]
+        m, row["profile"] == "preview", r["encoder"], r["start"], r["end"], job_id=job
     )
     sys.stdout.write(json.dumps(result))
 
@@ -126,6 +126,8 @@ def supervise(job):
             os.killpg(child.pid, signal.SIGKILL)
             child.wait()
         child.stdout.close()
+        for prefix in ["render", "mux"]:
+            (tl.e.OUT / f".{prefix}-{job.hex}.mp4").unlink(missing_ok=True)
 
 
 def work_once():

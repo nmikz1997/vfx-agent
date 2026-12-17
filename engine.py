@@ -89,6 +89,8 @@ def frames(name, limit, fps, window=None):
         "-an",
         "-vf",
         f"fps={fps},{trim}scale={w}:{h}",
+        "-vsync",
+        "0",
         "-pix_fmt",
         "bgr24",
         "-f",
@@ -169,6 +171,20 @@ def hand_points(name, anchor, side, start):
     return pts
 
 
+def render_path(effect, preview, temporary_id):
+    out = (
+        OUT
+        / f"{effect}-{'preview' if preview else 'final'}-{uuid.uuid4().hex[:10]}.mp4"
+    )
+    if temporary_id:
+        out = OUT / f".render-{uuid.UUID(str(temporary_id)).hex}.mp4"
+    if OUT.is_symlink():
+        raise ValueError("Invalid output folder")
+    if shutil.disk_usage(OUT).free < SETTINGS.min_free_mb * 1024**2:
+        raise Fault("RESOURCE_LIMIT")
+    return out
+
+
 def render(
     name,
     effect,
@@ -183,6 +199,7 @@ def render(
     encoder="libx264",
     renderer=None,
     window=None,
+    temporary_id=None,
 ):
     if not 0 <= start < end <= info(name)["seconds"] + 0.1 or not 0.02 <= size <= 1:
         raise ValueError("Invalid seconds or size")
@@ -203,14 +220,7 @@ def render(
     if np.any(np.diff(ts) <= 0):
         raise ValueError("Times must increase strictly")
     fps = 15 if preview else 30
-    out = (
-        OUT
-        / f"{effect}-{'preview' if preview else 'final'}-{uuid.uuid4().hex[:10]}.mp4"
-    )
-    if OUT.is_symlink():
-        raise ValueError("Invalid output folder")
-    if shutil.disk_usage(OUT).free < SETTINGS.min_free_mb * 1024**2:
-        raise Fault("RESOURCE_LIMIT")
+    out = render_path(effect, preview, temporary_id)
     with frames(name, 480 if preview else None, fps, window) as (w, h, images):
         cmd = [
             "ffmpeg",

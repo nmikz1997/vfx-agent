@@ -39,6 +39,7 @@ class Clip(Model):
     offset_x: float = Field(default=0, ge=-1, le=1)
     offset_y: float = Field(default=0, ge=-1, le=1)
     preset: str = ""
+    graph_name: str = ""
     revision: int | None = None
     overrides: dict = Field(default_factory=dict)
     occlude: list[list[float]] = Field(default_factory=list, max_length=64)
@@ -210,7 +211,7 @@ def check_hardware() -> dict[str, object]:
     }
 
 
-def visuals(m, preview, encoder, start, end):
+def visuals(m, preview, encoder, start, end, job_id):
     if e.OUT.is_symlink():
         raise ValueError("Unsafe output")
     fields = {k: m[k] for k in ["sha256", "renderer", "layers"]}
@@ -221,7 +222,7 @@ def visuals(m, preview, encoder, start, end):
     ]
     payload = json.dumps(
         [
-            "range-v2",
+            "range-v3",
             os.getenv("VFX_BLEND", "cpu"),
             fields,
             preview,
@@ -257,6 +258,7 @@ def visuals(m, preview, encoder, start, end):
         encoder=encoder,
         renderer=draw,
         window=(start, end),
+        temporary_id=job_id,
     )
     temp = e.OUT / data["file"]
     temp.replace(cache)
@@ -296,12 +298,12 @@ def audio(m, start, end):
     return ";".join(filters)
 
 
-def export(m, preview, encoder, start=0, end=None):
+def export(m, preview, encoder, start=0, end=None, job_id=None):
     with cache_control.lease():
-        return export_locked(m, preview, encoder, start, end)
+        return export_locked(m, preview, encoder, start, end, job_id)
 
 
-def export_locked(m, preview, encoder, start, end):
+def export_locked(m, preview, encoder, start, end, job_id):
     if m["renderer"] != "studio-1":
         raise ValueError("DEPENDENCY_MISSING")
     if asset(m["name"])["sha256"] != m["sha256"]:
@@ -313,13 +315,14 @@ def export_locked(m, preview, encoder, start, end):
     if auto:
         encoder = "h264_nvenc" if probe_nvenc() else "libx264"
     try:
-        source, hit = visuals(m, preview, encoder, start, end)
+        source, hit = visuals(m, preview, encoder, start, end, job_id)
     except (RuntimeError, BrokenPipeError, sp.SubprocessError):
         if not auto or encoder != "h264_nvenc":
             raise
         encoder = "libx264"
-        source, hit = visuals(m, preview, encoder, start, end)
+        source, hit = visuals(m, preview, encoder, start, end, job_id)
     out = e.OUT / f"edit-{uuid.uuid4().hex}.mp4"
+    stage = e.OUT / f".mux-{uuid.UUID(str(job_id)).hex}.mp4" if job_id else out
     cmd = [
         "ffmpeg",
         "-v",
@@ -341,15 +344,17 @@ def export_locked(m, preview, encoder, start, end):
     cmd += ["-c:v", "copy"]
     try:
         sp.run(
-            [*cmd, "-c:a", "aac", "-movflags", "+faststart", str(out)],
+            [*cmd, "-c:a", "aac", "-movflags", "+faststart", str(stage)],
             check=True,
             timeout=600,
         )
-        meta = e.info(out.name)
+        meta = e.info(stage.name)
         if abs(meta["seconds"] - (end - start)) > 0.16:
             raise RuntimeError("Duration mismatch")
+        if stage != out:
+            stage.replace(out)
     except BaseException:
-        out.unlink(missing_ok=True)
+        stage.unlink(missing_ok=True)
         raise
     return {
         "file": out.name,
@@ -357,6 +362,8 @@ def export_locked(m, preview, encoder, start, end):
         "visual_cache_hit": hit,
         "offset": start,
         "visual_encoder": encoder,
+        "duration_us": round(meta["seconds"] * 1e6),
+        "fallback": auto and encoder == "libx264",
         **meta,
     }
 

@@ -25,7 +25,7 @@ jobs:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: requirements-dev.txt
-      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m pip install -r requirements-dev.txt -c requirements-dev.lock
       - run: bash scripts/check.sh lint
 
   test:
@@ -58,10 +58,10 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg libgl1 libglib2.0-0
       - run: python -m pip install -r requirements.txt -c requirements.lock
       - run: bash scripts/check.sh test
-      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m pip install -r requirements-dev.txt -c requirements-dev.lock
       - run: python -m mypy --strict src/vfx_agent/domain/contracts.py src/vfx_agent/domain/runtime.py
       - run: python scripts/contracts.py --check
-      - run: python -m coverage run --source=src.vfx_agent.domain.contracts,src.vfx_agent.domain.runtime,cache_control,masks -m unittest test_contracts
+      - run: python -m coverage run --branch --source=src.vfx_agent.domain.contracts,src.vfx_agent.domain.runtime,cache_control,masks -m unittest test_contracts
       - run: python -m coverage report --fail-under=65
       - run: python scripts/demo.py
 
@@ -108,7 +108,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1-mesa-dri libgl1
-      - run: python -m pip install -r requirements.txt -c requirements.lock -r requirements-gpu.txt
+      - run: python -m pip install -r requirements.txt -c requirements.lock -r requirements-gpu.txt -c requirements-gpu.lock
       - run: VFX_TEST_EGL=1 python -m unittest test_gpu
       - run: docker build -t vfx-crystal:local sandbox/
       - run: VFX_TEST_SANDBOX=1 python -m unittest test_plugins

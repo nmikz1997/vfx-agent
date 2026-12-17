@@ -288,6 +288,8 @@ for tool in [
     *pj.TOOLS,
     cache_control.prune_cache,
     plugins.list_plugins,
+    store.save_graph,
+    store.get_graph,
     model_registry.list_models,
     jobs.enqueue_render,
     jobs.cancel_render,
@@ -312,6 +314,19 @@ def attach_asset(
         return pj.row(db, project_id)
 
 
+def effect_entry(c):
+    if c.graph_name:
+        if c.preset or not c.revision:
+            raise ValueError("Choose one graph with a pinned revision")
+        row = store.get_graph(c.graph_name, c.revision)
+        return {
+            "revision": c.revision,
+            "config": row["compiled"],
+            "graph": row["graph"],
+        }
+    return store.get(c.preset, c.revision)
+
+
 def freeze(name, c, duration):
     offsets = c.offset_x, c.offset_y
     c = c.model_copy(deep=True)
@@ -332,7 +347,7 @@ def freeze(name, c, duration):
         raise ValueError("occlude must be normalized polygon vertices")
     config = None
     if c.effect == "preset":
-        entry = store.get(c.preset, c.revision)
+        entry = effect_entry(c)
         cfg = resolve(entry["config"], c.overrides)
         c.revision = entry["revision"]
         config = cfg.model_dump()
@@ -357,7 +372,13 @@ def freeze(name, c, duration):
     pts = coordinates(name, c.points, c.track_id, c.offset_x, c.offset_y)
     tl.validate_points(pts)
     c.offset_x, c.offset_y = offsets
-    return {"id": c.id, "clip": c.model_dump(), "config": config, "points": pts}
+    return {
+        "id": c.id,
+        "clip": c.model_dump(),
+        "config": config,
+        "points": pts,
+        "graph": entry.get("graph") if c.effect == "preset" else None,
+    }
 
 
 @mcp.tool()

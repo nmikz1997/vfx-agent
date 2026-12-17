@@ -76,6 +76,21 @@ async def run():
 
             cfg = json.loads(Path(__file__).with_name("fireball.json").read_text())
             cfg["name"] = "fx_" + uuid.uuid4().hex
+            graph_data = (await call("preset_to_graph", config=cfg)).structuredContent
+            await call("save_graph", graph_data=graph_data, expected_revision=0)
+            reopened = (
+                await call("get_graph", name=cfg["name"], revision=1)
+            ).structuredContent
+            assert reopened["graph"] == graph_data
+            await call("render_graph", name="test.mp4", graph_data=reopened["graph"])
+            graph_data["nodes"][-1]["inputs"] = ["out"]
+            before = set((root / "output").iterdir())
+            assert (
+                await session.call_tool(
+                    "render_graph", {"name": "test.mp4", "graph_data": graph_data}
+                )
+            ).isError
+            assert before == set((root / "output").iterdir())
             await call("preset_schema")
             await call("validate_preset", config=cfg)
             await call("save_preset", config=cfg, expected_revision=0)
