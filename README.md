@@ -4,13 +4,16 @@ Server Python stdio chạy trên máy cá nhân. Codex đọc yêu cầu, chọn
 
 ## Cài trên Ubuntu / WSL2
 
-Dùng Python 3.11 hoặc 3.12, cài Codex CLI trong cùng môi trường WSL. Chạy từ thư mục repo trong filesystem Linux.
+Dùng Ubuntu 24.04, Python 3.11 hoặc 3.12, Docker Compose v2 và Codex CLI trong cùng môi trường. Với WSL2 bật Docker Desktop WSL Integration và clone trong thư mục Linux. Xem [phạm vi bản thử](DELIVERY.md).
 
 ```bash
+git clone --branch feature/local-video-studio https://github.com/nmikz1997/vfx-agent.git
+cd vfx-agent
 sudo apt update
 sudo apt install -y python3-venv ffmpeg curl libgl1 libglib2.0-0 libportaudio2
-bash setup.sh --hands
-.venv/bin/python test_smoke.py
+bash install.sh --hands
+.venv/bin/python scripts/demo.py
+bash scripts/selftest.sh
 codex login
 codex mcp add vfx -- "$PWD/.venv/bin/python" "$PWD/server.py"
 codex mcp list
@@ -47,7 +50,7 @@ test_smoke.py tạo video giả trong thư mục tạm, kết nối MCP stdio th
 
 ## Preset 1.0 — ghép lớp và lưu phiên bản
 
-Nếu đã cài bản đầu, chạy lại `bash setup.sh` và mở phiên Codex mới. Lần đầu, nhắn Codex từ thư mục repo:
+Nếu đã cài bản đầu, chạy lại `bash install.sh` và mở phiên Codex mới. Lần đầu, nhắn Codex từ thư mục repo:
 
 > Đọc fireball.json, gọi validate_preset rồi save_preset với expected_revision=0 nếu chưa tồn tại. Dùng render_preset trên clip.mp4 từ giây 1, preview trước.
 
@@ -77,24 +80,33 @@ Ví dụ đối số render_preset sau khi lưu mẫu và cài --hands:
 - Overrides chỉ tồn tại cho lần gọi. Muốn lưu, chạy validate_preset với config và overrides rồi lưu kết quả. Chỉ dùng đường dẫn components.ID.thuộc_tính (không thêm params). Đổi loại, thêm hoặc xóa lớp bằng cách chỉnh config đầy đủ. Cố định revision khi render final.
 - Mỗi preset có 1–16 lớp theo thứ tự từ dưới lên, dùng chung anchor và seed. Năm loại là fire, smoke, lightning, sparks và glow. Thuật toán Python nằm trong composite.py, DB chỉ lưu JSON. Cùng seed, thứ tự và thời điểm cho cùng chuyển động. Blend hỗ trợ normal, screen và add. Các hiệu ứng là mô phỏng 2D cách điệu.
 - duration và delay tính bằng giây. animation là dãy [tỉ lệ thời gian sau delay, hệ số opacity] từ 0 đến 1 theo thứ tự tăng dần. size tính theo cạnh ngắn, scale nhân kích thước lớp. offset_x/y là tỉ lệ chiều rộng/cao. Mốc fixed dùng x/y, hand dùng landmark palm hoặc index, face và forehead tự theo dõi. Với object, gọi track_target trước và truyền track_id. Track chỉ định có ưu tiên cao hơn anchor. Hiệu ứng chỉ áp dụng trong đoạn đã chọn, video xuất vẫn giữ toàn bộ clip.
-- Mặc định lưu trong data/presets.sqlite3. Để dùng PostgreSQL, tạo database riêng rồi truyền biến VFX_DATABASE_URL cho tiến trình MCP. Ví dụ với dịch vụ PostgreSQL có sẵn, cấu hình thông tin đăng nhập qua ~/.pgpass và thêm đoạn sau vào ~/.codex/config.toml (dưới server vfx đã đăng ký):
+## Dự án và âm thanh
+
+> Dùng vfx-director. Tạo project Demo cho clip.mp4 dài ít nhất 5 giây. Giây 1–4 đặt magic_circle tím và particles seed 42 bám cùng một bàn tay. Lưu revision, render preview, kiểm tra vị trí đầu, giữa và cuối. Chờ tôi duyệt.
+
+> Mở lại project Demo, dùng remix_project thêm tiếng từ zap.wav ở giây 1.2, dài 0.8 giây, gain_db -6. So sánh hai revision và xuất preview đoạn 1–4.
+
+Đặt cả video và âm thanh trong input/. Dùng create_project rồi save_project_version với expected_revision=0 khi tạo bản đầu. Các bản sau dùng số revision hiện hành. Đọc lại khi có xung đột. Các lớp xếp theo z rồi id. Ví dụ một phần tử của layers
+
+```json
+{"id":"dust","effect":"particles","seed":42,"start":1,"end":4,"points":[[1,0.4,0.6],[4,0.5,0.45]],"size":0.35,"color":"amber","z":2}
+```
+
+Dùng render_project_version với revision cụ thể, profile preview hoặc final. Mốc start/end cắt theo giây của nguồn. publish_project_version chỉ đánh dấu duyệt nội bộ. Giữ tên và nội dung nguồn ổn định để mở lại. Thay đổi file khiến render bị từ chối. File xuất và cache ở output/. Dùng `.venv/bin/python scripts/benchmark.py` đo mã hóa 120 frame giả lập 1080p trên máy hiện tại. Số đo này không phản ánh tốc độ tracking hay vẽ hiệu ứng.
+
+## PostgreSQL 16
+
+install.sh tạo mật khẩu riêng trong .env.vfx, khởi động dịch vụ tại 127.0.0.1 cổng 55432, chạy migration và doctor. Khi khởi động lại máy, chạy `docker compose --env-file .env.vfx up -d --wait db`. Dừng bằng `docker compose --env-file .env.vfx stop db`. Giữ cả volume và .env.vfx. Sao lưu DB bằng `bash scripts/backup.sh` vào data/backups/ và sao lưu input/, output/ riêng. Khôi phục thử vào một database trống mới bằng pg_restore trước khi thay cấu hình.
+
+Nếu dùng PostgreSQL có sẵn, đặt VFX_DATABASE_URL trước khi chạy install.sh và trong môi trường MCP. Dùng database riêng có quyền migration. Ví dụ trong ~/.codex/config.toml khi mật khẩu nằm ở ~/.pgpass
 
 ```toml
 [mcp_servers.vfx.env]
 VFX_DATABASE_URL = "postgresql://vfx@localhost:5432/vfx"
 ```
 
-Khởi động lại Codex. Role cần quyền tạo bảng trong schema đích và đọc/ghi bảng vfx_effect_versions. PostgreSQL dùng JSONB. Hai backend không tự đồng bộ. Không đưa mật khẩu vào repo. Không xóa data/ khi dọn cache. Bản này chỉ lưu preset và lịch sử, chưa quản lý dự án hoặc hàng đợi render bằng DB.
-
-Chạy `.venv/bin/python test_presets.py` và `.venv/bin/python test_smoke.py` để kiểm tra renderer và MCP với SQLite tạm.
+Với SQLite cũ, sao lưu data/presets.sqlite3 và DB đích. Chạy `.venv/bin/python manage.py import` để xem trước rồi thêm `--apply` để nhập. Có thể chỉ định `--source`. File SQLite chỉ được đọc. Chạy lại không có --apply để kiểm tra new bằng 0.
 
 ## Phát triển
 
-Bắt đầu với [roadmap theo từng PR](plan/README.md) và [F01](plan/00-foundation.md). Cài công cụ dev một lần sau setup:
-
-```bash
-.venv/bin/python -m pip install -r requirements-dev.txt
-bash scripts/check.sh
-```
-
-Xem [các kiểm tra tự động và tiêu chí review](plan/quality.md). CI chạy khi mở/cập nhật PR hoặc push main.
+Xem [roadmap](plan/README.md) và [quy tắc](plan/quality.md). Cài dev bằng `.venv/bin/python -m pip install -r requirements-dev.txt`. Chạy `bash scripts/check.sh lint` và `bash scripts/selftest.sh` cho Compose. Với PostgreSQL ngoài, đặt VFX_TEST_DATABASE_URL trỏ tới database test trống riêng, rồi chạy `bash scripts/check.sh`. Không dùng DB cá nhân làm DB test.

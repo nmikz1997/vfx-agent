@@ -29,3 +29,19 @@ class Studio(unittest.TestCase):
         for pts in [[], [[0, 0, 1], [0, 0, 1]], [[0, 1, 2]], [[0, float("nan"), 0.5]]]:
             with self.assertRaises(ValueError):
                 validate_points(pts)
+
+    def test_particle_seek(self):
+        from particles import emitter
+
+        def frame(draw, t):
+            canvas = np.zeros((180, 240, 3), np.uint8)
+            draw(canvas, (120, 100), 60, t, 2, "amber")
+            return canvas
+
+        draw = emitter(10)
+        ref = frame(draw, 1.2)
+        self.assertTrue(ref.any())
+        frame(draw, 2.7)
+        np.testing.assert_array_equal(frame(draw, 1.2), ref)
+        np.testing.assert_array_equal(frame(emitter(10), 1.2), ref)
+        self.assertFalse(np.array_equal(frame(emitter(11), 1.2), ref))

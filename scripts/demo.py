@@ -40,7 +40,11 @@ def run(root, engine, tl, freeze):
             "layers": [],
         }
         for index, (effect, begin, end, cue) in enumerate(
-            [("orange", 0.2, 1.4, "pop"), ("magic_circle", 1.4, 3.8, "cast")]
+            [
+                ("orange", 0.2, 1.4, "pop"),
+                ("magic_circle", 1.4, 3.8, "cast"),
+                ("particles", 1.4, 3.8, "none"),
+            ]
         ):
             clip = tl.Clip(
                 id="layer" + str(index),

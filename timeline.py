@@ -13,13 +13,15 @@ import numpy as np
 from pydantic import Field
 
 import engine as e
+import particles
 from composite import compose
 from schema import Model, resolve
 
 
 class Clip(Model):
     id: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,48}$")
-    effect: Literal["magic_circle", "orange", "preset"]
+    effect: Literal["magic_circle", "orange", "preset", "particles"]
+    seed: int = Field(default=42, ge=0, le=4294967295)
     start: float = Field(ge=0)
     end: float = Field(gt=0)
     z: int = 0
@@ -116,6 +118,8 @@ def painter(layer):
     draw = (
         compose(resolve(layer["config"]))
         if c.effect == "preset"
+        else particles.emitter(c.seed)
+        if c.effect == "particles"
         else e.EFFECTS[c.effect]
     )
 
