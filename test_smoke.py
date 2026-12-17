@@ -25,6 +25,8 @@ async def run():
             "database.py",
             "projects.py",
             "timeline.py",
+            "graph.py",
+            "vision.py",
             "schema.py",
             "composite.py",
         ]:

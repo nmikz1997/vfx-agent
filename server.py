@@ -10,9 +10,11 @@ from mcp.server.fastmcp import FastMCP, Image
 from psycopg.types.json import Jsonb
 
 import engine as e
+import graph
 import projects as pj
 import store
 import timeline as tl
+import vision
 from composite import compose
 from database import connection
 from schema import Preset, resolve
@@ -281,6 +283,11 @@ def attach_asset(
 def freeze(name, c, duration):
     if not c.start < c.end <= duration + 0.001:
         raise ValueError("Layer outside source")
+    if c.occlude and (
+        len(c.occlude) < 3
+        or any(len(p) != 2 or not all(0 <= v <= 1 for v in p) for p in c.occlude)
+    ):
+        raise ValueError("occlude must be normalized polygon vertices")
     config = None
     if c.effect == "preset":
         entry = store.get(c.preset, c.revision)
@@ -329,6 +336,7 @@ def save_project_version(
         "audio_source": meta["audio"],
         "audio": (audio or tl.Mix()).model_dump(),
     }
+    m["sound_hashes"] = tl.sound_hashes(audio or tl.Mix(), meta["seconds"])
     m["layers"] = [
         freeze(name, c, meta["seconds"])
         for c in sorted(layers, key=lambda c: (c.z, c.id))
@@ -350,6 +358,7 @@ def remix_project(
     data = pj.open_project(project_id, base_revision)["manifest"]
     if audio:
         data["audio"] = audio.model_dump()
+        data["sound_hashes"] = tl.sound_hashes(audio, data["duration"])
     if overrides:
         layer = next((x for x in data["layers"] if x["id"] == layer_id), None)
         if (
@@ -440,6 +449,70 @@ def correct_track(
     with (e.OUT / (new_id + ".json")).open("x") as out:
         json.dump({"source": fingerprint(name), "points": result}, out)
     return {"track_id": new_id, "count": len(result)}
+
+
+for graph_tool in [graph.preset_to_graph, graph.validate_graph, graph.explain_graph]:
+    mcp.tool()(graph_tool)
+
+
+@mcp.tool()
+def render_graph(
+    name: str,
+    graph_data: graph.Graph,
+    start: float = 0,
+    preview: bool = True,
+    track_id: str = "",
+) -> dict[str, object]:
+    """Render a validated data-only graph without running user scripts. Supply track_id for nonfixed anchors."""
+    cfg = resolve(graph.compile_graph(graph_data))
+    a = cfg.anchor
+    if not track_id and a.type != "fixed":
+        raise ValueError("Supply track_id")
+    pts = coordinates(
+        name,
+        None if track_id else [[start, a.x, a.y]],
+        track_id,
+        a.offset_x,
+        a.offset_y,
+    )
+    return e.render(
+        name,
+        cfg.name,
+        pts,
+        start,
+        start + cfg.duration,
+        cfg.size,
+        preview,
+        auto=bool(track_id),
+        sound=False,
+        renderer=compose(cfg),
+    )
+
+
+@mcp.tool()
+def track_camera(name: str, x: float, y: float, start: float = 0) -> dict[str, object]:
+    """Anchor an effect to background motion from normalized x,y. Stops on unreliable motion."""
+    if not (0 <= x <= 1 and 0 <= y <= 1 and start >= 0) or e.OUT.is_symlink():
+        raise ValueError("Invalid point or root")
+    pts = vision.camera(name, start, x, y)
+    track_id = uuid.uuid4().hex[:24]
+    with (e.OUT / (track_id + ".json")).open("x") as f:
+        json.dump({"source": fingerprint(name), "points": pts}, f)
+    return {"track_id": track_id, "count": len(pts), "last": pts[-1]}
+
+
+@mcp.tool()
+def visualize_tracking(name: str, track_id: str, seconds: list[float]) -> Image:
+    """Check normalized tracking coordinates before rendering."""
+    meta = e.info(name)
+    pts = coordinates(name, None, track_id, 0, 0)
+    img = tl.sheet(name, seconds)
+    for i, t in enumerate(seconds):
+        y, x = (i // 4) * 340, (i % 4) * 300
+        vision.overlay(
+            img[y : y + 340, x : x + 300], pts, t, meta["width"] / meta["height"]
+        )
+    return Image(data=cv.imencode(".jpg", img)[1].tobytes(), format="jpeg")
 
 
 if __name__ == "__main__":

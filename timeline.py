@@ -32,12 +32,54 @@ class Clip(Model):
     preset: str = ""
     revision: int | None = None
     overrides: dict = Field(default_factory=dict)
+    occlude: list[list[float]] = Field(default_factory=list, max_length=64)
     cue: Literal["pop", "cast", "none"] = "none"
 
 
+class Sound(Model):
+    name: str
+    start: float = Field(ge=0, le=86400)
+    duration: float = Field(gt=0, le=86400)
+    gain_db: float = Field(default=0, ge=-80, le=12)
+    fade: float = Field(default=0.03, ge=0, le=5)
+
+
+def audio_path(name):
+    folder = e.ROOT / "input"
+    p = folder / name
+    if (
+        folder.is_symlink()
+        or p.name != name
+        or p.suffix.lower() not in {".wav", ".mp3", ".flac", ".m4a", ".ogg"}
+        or p.is_symlink()
+        or not p.is_file()
+    ):
+        raise ValueError("Use local sound filename in input/")
+    return p
+
+
 class Mix(Model):
+    sounds: list[Sound] = Field(default_factory=list, max_length=8)
     volume: float = Field(default=1, ge=0, le=2)
     gain: float = Field(default=0.25, ge=0, le=0.8)
+
+
+def sound_hashes(mix, duration):
+    result = {}
+    for sound in mix.sounds:
+        if sound.start >= duration:
+            raise ValueError("Audio starts after video")
+        result[sound.name] = digest(audio_path(sound.name))
+    return result
+
+
+def sound_inputs(m):
+    mix = Mix.model_validate(m["audio"])
+    if sound_hashes(mix, m["duration"]) != m.get("sound_hashes", {}):
+        raise ValueError("ASSET_CHANGED: audio")
+    return [
+        item for sound in mix.sounds for item in ["-i", str(audio_path(sound.name))]
+    ]
 
 
 def digest(path: Path):
@@ -91,7 +133,14 @@ def painter(layer):
             return
         h, w = img.shape[:2]
         center = (round(w * np.interp(t, times, x)), round(h * np.interp(t, times, y)))
+        saved = img.copy() if c.occlude else None
         draw(img, center, c.size * min(h, w) / 2, t - c.start, c.end - t, c.color)
+
+        if saved is not None:
+            poly = np.rint(np.array(c.occlude) * [w, h]).astype(np.int32)
+            mask = np.zeros((h, w), np.uint8)
+            cv.fillPoly(mask, [poly], 255)
+            cv.copyTo(saved, mask, img)
 
     return paint
 
@@ -166,6 +215,12 @@ def audio(m, start, end):
         else "anullsrc=r=48000:cl=stereo[base]"
     ]
     pads = ["[base]"]
+    for j, sound in enumerate(mix.sounds):
+        fade = min(sound.duration / 2, sound.fade)
+        filters.append(
+            f"[{j + 2}:a:0]aresample=48000,atrim=duration={sound.duration},asetpts=PTS-STARTPTS,volume={sound.gain_db}dB,afade=t=in:d={fade},afade=t=out:st={sound.duration - fade}:d={fade},adelay={round(sound.start * 48000)}S:all=1[s{j}]"
+        )
+        pads.append(f"[s{j}]")
     for i, layer in enumerate(m["layers"]):
         c = Clip.model_validate(layer["clip"])
         if c.cue == "none":
@@ -204,6 +259,7 @@ def export(m, preview, encoder, start=0, end=None):
         str(source),
         "-i",
         str(e.source(m["name"])),
+        *sound_inputs(m),
         "-filter_complex",
         audio(m, start, end),
         "-map",
