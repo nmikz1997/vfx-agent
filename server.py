@@ -23,7 +23,12 @@ import vision
 from composite import compose
 from database import connection
 from schema import Preset, resolve
-from src.vfx_agent.domain.contracts import samples, timeline_view
+from src.vfx_agent.domain.contracts import (
+    EditManifest,
+    ProjectTimeline,
+    samples,
+    timeline_view,
+)
 
 mcp = FastMCP("vfx")
 
@@ -407,6 +412,8 @@ def save_project_version(
         freeze(name, c, meta["seconds"])
         for c in sorted(layers, key=lambda c: (c.z, c.id))
     ]
+    EditManifest.model_validate(m)
+    ProjectTimeline.model_validate(timeline_view(m, project_id, expected_revision + 1))
     with connection() as db:
         return pj.append(db, project_id, m, expected_revision, base_revision)
 
@@ -469,11 +476,11 @@ def render_project_version(
             )
         raise
     with connection() as db:
+        jobs.register_output(db, job, profile, result)
         db.execute(
             "UPDATE render_jobs SET status='succeeded',finished_at=now(),result=%s WHERE id=%s",
             (Jsonb(result), job),
         )
-        jobs.register_output(db, job, profile, result)
     return {"job_id": str(job), "revision": revision, **result}
 
 
@@ -590,7 +597,9 @@ def inspect_timeline(project_id: str, revision: int) -> dict[str, object]:
     """Read the versioned timeline as half-open microsecond intervals."""
     with connection() as db:
         m = pj.snapshot(db, project_id, revision)["manifest"]
-    return timeline_view(m, project_id, revision)
+    return ProjectTimeline.model_validate(
+        timeline_view(m, project_id, revision)
+    ).model_dump(exclude_none=True)
 
 
 class Target(tl.Model):

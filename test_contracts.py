@@ -96,3 +96,48 @@ class Contracts(unittest.TestCase):
             self.assertTrue(registry.list_models())
             registry.remove("depth", True)
             self.assertFalse(registry.list_models())
+
+    def test_render_contracts(self):
+        from src.vfx_agent.domain.contracts import (
+            EditManifest,
+            LayerRef,
+            RenderOutput,
+            RenderRequest,
+        )
+
+        request = RenderRequest(
+            start_us=0,
+            end_us=100000,
+            project_id="id",
+            revision=1,
+            profile="preview",
+            encoder="auto",
+            manifest_hash="a" * 64,
+        )
+        self.assertEqual(
+            request, RenderRequest.model_validate_json(request.model_dump_json())
+        )
+        with self.assertRaises(ValidationError):
+            RenderRequest.model_validate(
+                {**request.model_dump(), "schema_version": "2"}
+            )
+        with self.assertRaises(ValidationError):
+            LayerRef(
+                id="x",
+                kind="audio",
+                video_ref="clip",
+                z_index=0,
+                start_us=0,
+                end_us=1,
+                source_in_us=0,
+            )
+        with self.assertRaises(ValidationError):
+            RenderOutput(
+                asset_id="x",
+                checksum="a" * 64,
+                duration_us=1000,
+                frame_count=0,
+                actual_backend="libx264",
+            )
+        with self.assertRaises(ValidationError):
+            EditManifest.model_validate({"name": "../x", "duration": float("nan")})

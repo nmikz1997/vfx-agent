@@ -98,3 +98,69 @@ def timeline_view(m: dict[str, Any], project_id: str, revision: int) -> dict[str
         "layers": layers,
         "schema_version": "1.0",
     }
+
+
+class RenderRequest(Interval):
+    schema_version: Literal["1.0"] = "1.0"
+    project_id: str
+    revision: int = Field(gt=0)
+    profile: Literal["preview", "final"]
+    encoder: Literal["libx264", "h264_nvenc", "auto"]
+    manifest_hash: str = Field(pattern="^[0-9a-f]{64}$")
+
+
+class RenderOutput(Contract):
+    schema_version: Literal["1.0"] = "1.0"
+    asset_id: str
+    checksum: str = Field(pattern="^[0-9a-f]{64}$")
+    duration_us: int = Field(gt=0)
+    frame_count: int = Field(gt=0)
+    actual_backend: Literal["libx264", "h264_nvenc"]
+
+
+class LayerRef(Interval):
+    id: str
+    kind: Literal["effect", "video", "audio"]
+    z_index: int
+    source_in_us: int = Field(ge=0)
+    effect_ref: str | None = None
+    video_ref: str | None = None
+    audio_ref: str | None = None
+
+    @model_validator(mode="after")
+    def reference(self) -> "LayerRef":
+        refs = {
+            "effect": self.effect_ref,
+            "video": self.video_ref,
+            "audio": self.audio_ref,
+        }
+        if not refs[self.kind] or sum(v is not None for v in refs.values()) != 1:
+            raise ValueError("Expected one matching reference")
+        return self
+
+
+class ProjectTimeline(Contract):
+    schema_version: Literal["1.0"]
+    project_id: str
+    timeline_id: str
+    revision: int = Field(gt=0)
+    layers: list[LayerRef] = Field(min_length=1, max_length=25)
+
+    @model_validator(mode="after")
+    def integrity(self) -> "ProjectTimeline":
+        if len({layer.id for layer in self.layers}) != len(self.layers):
+            raise ValueError("Duplicate layer")
+        return self
+
+
+class EditManifest(Contract):
+    schema_version: Literal["1.0"] = "1.0"
+    renderer: Literal["studio-1"]
+    name: str = Field(min_length=1, pattern=r"^[^/\\]+$")
+    sha256: str = Field(pattern="^[0-9a-f]{64}$")
+    bytes: int = Field(gt=0)
+    duration: float = Field(gt=0)
+    audio_source: bool
+    audio: dict[str, Any]
+    sound_hashes: dict[str, str] = Field(default_factory=dict)
+    layers: list[dict[str, Any]] = Field(min_length=1, max_length=16)

@@ -15,6 +15,7 @@ from psycopg.types.json import Jsonb
 import projects as pj
 import timeline as tl
 from database import connection
+from src.vfx_agent.domain.contracts import RenderOutput, RenderRequest, micros
 from src.vfx_agent.domain.runtime import Settings, event
 
 
@@ -34,13 +35,16 @@ def enqueue_render(
         stop = m["duration"] if end is None else end
         if not 0 <= start < stop <= m["duration"]:
             raise ValueError("Invalid range")
-        req = {
-            "encoder": encoder,
-            "start": start,
-            "end": stop,
-            "manifest_hash": checksum(m),
-        }
-        req["request_hash"] = checksum([project_id, revision, profile, req])
+        req = RenderRequest(
+            project_id=project_id,
+            revision=revision,
+            profile=profile,
+            encoder=encoder,
+            start_us=micros(start),
+            end_us=micros(stop),
+            manifest_hash=checksum(m),
+        ).model_dump()
+        req["request_hash"] = checksum(req)
         db.execute(
             "INSERT INTO render_jobs(id,project_id,revision,status,profile,request) VALUES(%s,%s,%s,'queued',%s,%s)",
             (job, project_id, revision, profile, Jsonb(req)),
@@ -89,8 +93,15 @@ def execute(job):
     r = row["request"]
     if checksum(m) != r["manifest_hash"]:
         raise ValueError("Manifest changed")
+    start = r["start_us"] / 1e6 if "start_us" in r else r["start"]
+    stop = r["end_us"] / 1e6 if "end_us" in r else r["end"]
     result = tl.export(
-        m, row["profile"] == "preview", r["encoder"], r["start"], r["end"], job_id=job
+        m,
+        row["profile"] == "preview",
+        r["encoder"],
+        start,
+        min(stop, m["duration"]),
+        job_id=job,
     )
     sys.stdout.write(json.dumps(result))
 
@@ -165,11 +176,19 @@ def finish(job, status, result):
 
 
 def register_output(db, job, profile, result):
+    output = RenderOutput(
+        asset_id=str(uuid.uuid4()),
+        checksum=result["sha256"],
+        duration_us=result["duration_us"],
+        frame_count=result["frame_count"],
+        actual_backend=result["visual_encoder"],
+    )
+    result["outputs"] = [output.model_dump()]
     db.execute(
         """INSERT INTO render_outputs(job_id,asset_id,profile,checksum,filename,duration_us) VALUES(%s,%s,%s,%s,%s,%s)""",
         (
             job,
-            uuid.uuid4(),
+            output.asset_id,
             profile,
             result["sha256"],
             result["file"],

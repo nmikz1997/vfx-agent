@@ -13,11 +13,32 @@ def schemas():
     from graph import Graph
     from plugins import Plugin
     from schema import Preset
-    from src.vfx_agent.domain.contracts import Interval, Sample
+    from src.vfx_agent.domain.contracts import (
+        EditManifest,
+        Interval,
+        ProjectTimeline,
+        RenderOutput,
+        RenderRequest,
+        Sample,
+    )
     from src.vfx_agent.domain.runtime import Error, Settings
     from timeline import Clip, Mix
 
-    types = (Preset, Graph, Interval, Sample, Clip, Mix, Plugin, Error, Settings)
+    types = (
+        RenderRequest,
+        RenderOutput,
+        ProjectTimeline,
+        EditManifest,
+        Preset,
+        Graph,
+        Interval,
+        Sample,
+        Clip,
+        Mix,
+        Plugin,
+        Error,
+        Settings,
+    )
     return (
         json.dumps(
             {cls.__name__: cls.model_json_schema() for cls in types},

@@ -217,6 +217,7 @@ async def check_projects(session, call, cfg, root):
     assert abs(rows[0]["result"]["seconds"] - 0.6) < 0.1
     one = await result("render_project_version", project_id=pid, revision=1)
     assert one["audio"]
+    assert one["outputs"][0]["frame_count"] == 15
     await call("inspect_timeline", project_id=pid, revision=1)
     await call(
         "review_preview",

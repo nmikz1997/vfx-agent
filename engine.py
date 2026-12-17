@@ -65,6 +65,9 @@ def info(name):
         "seconds": float(obj["format"]["duration"]),
         "audio": any(s["codec_type"] == "audio" for s in obj["streams"]),
         "fps": stream["avg_frame_rate"],
+        "frame_count": int(stream["nb_frames"])
+        if stream.get("nb_frames", "").isdigit()
+        else None,
     }
 
 

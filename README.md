@@ -11,16 +11,15 @@ git clone --branch feature/local-video-studio https://github.com/nmikz1997/vfx-a
 cd vfx-agent
 sudo apt update
 sudo apt install -y python3-venv ffmpeg curl libgl1 libglib2.0-0 libportaudio2
-bash install.sh --hands
-.venv/bin/python scripts/demo.py
-bash scripts/selftest.sh
+bash scripts/quickstart.sh
 codex login
-codex mcp add vfx -- "$PWD/.venv/bin/python" "$PWD/server.py"
 codex mcp list
 codex
 ```
 
-Chọn Sign in with ChatGPT nếu workspace cho phép. Bỏ --hands để cài nhẹ khi chỉ dùng mặt, vùng vật thể và keyframe thủ công. Có thể chạy lại với --hands để tải MediaPipe và model Google đã kiểm SHA-256. Không cần CUDA. Nếu đã có cấu hình vfx ở đường dẫn cũ, dùng codex mcp remove vfx rồi thêm lại. Khởi động lại phiên Codex sau khi sửa plugin.
+Chọn Sign in with ChatGPT nếu workspace cho phép. Dùng `bash scripts/quickstart.sh --core` để cài nhẹ khi chỉ dùng mặt, vùng vật thể và keyframe thủ công. Có thể chạy lại với `--hands` để tải MediaPipe và model Google đã kiểm SHA-256. Không cần CUDA. Nếu đã có cấu hình vfx ở đường dẫn cũ, dùng codex mcp remove vfx rồi thêm lại. Khởi động lại phiên Codex sau khi sửa plugin.
+
+Quickstart chạy migration, test trong database tạm, tạo demo 4 giây trong output/, kiểm tra encoder và đăng ký vfx nếu tìm thấy Codex CLI và chưa có server cùng tên. Dùng `bash install.sh --hands` nếu chỉ muốn cài runtime. Xem [cách dùng worker, mask, GPU, Blender và khôi phục](OPERATIONS.md) trước khi nâng cấp.
 
 ## Dùng thử
 
@@ -109,4 +108,4 @@ Với SQLite cũ, sao lưu data/presets.sqlite3 và DB đích. Chạy `.venv/bin
 
 ## Phát triển
 
-Xem [roadmap](plan/README.md) và [quy tắc](plan/quality.md). Cài dev bằng `.venv/bin/python -m pip install -r requirements-dev.txt`. Chạy `bash scripts/check.sh lint` và `bash scripts/selftest.sh` cho Compose. Với PostgreSQL ngoài, đặt VFX_TEST_DATABASE_URL trỏ tới database test trống riêng, rồi chạy `bash scripts/check.sh`. Không dùng DB cá nhân làm DB test.
+Xem [roadmap](plan/README.md) và [quy tắc](plan/quality.md). Cài dev bằng `.venv/bin/python -m pip install -r requirements-dev.txt -c requirements-dev.lock`. Chạy `bash scripts/check.sh lint` và `bash scripts/selftest.sh` cho Compose. Với PostgreSQL ngoài, đặt VFX_TEST_DATABASE_URL trỏ tới database test trống riêng, rồi chạy `bash scripts/check.sh`. Không dùng DB cá nhân làm DB test.
