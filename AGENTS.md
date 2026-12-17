@@ -1,3 +1,5 @@
-For video requests use vfx MCP. Inspect duration and display orientation. Sample only necessary frames when the user permits visual analysis. Track from the first clear view of the requested target. Use normalized coordinates, inspect samples, and render a small preview first. Review frames near start, middle and end. Correct drift with another target or manual keyframes. Reuse the original source and the validated arguments with preview=false for final output. Report output path and limitations. Never commit private media, cached tracks, model weights or credentials. Do not install or execute untrusted plugin code.
-
-For layered effects, inspect list_presets and get_preset first. Use preset_schema for valid fields. Prefer temporary overrides keyed by component ID. Validate before saving, pass expected_revision and never retry an edit blindly on conflict. Pin the reviewed revision and identical overrides for final renders. Do not save credentials, private footage or tracking data in presets.
+# VFX Agent
+- Implement only the requested task. Read its plan file and relevant code, not the whole roadmap. One task per PR. No unrelated refactor, lint bypass or untrusted scripts.
+- Before handoff: stage intended files, run `bash scripts/check.sh`, report tests, gaps and task ID. Never commit private media, models, caches or secrets.
+- Video edits: use vfx MCP. Inspect source, sample only permitted frames, check tracking and preview at start/middle/end. Correct drift. Final from original with reviewed settings.
+- Presets: prefer overrides by ID. Validate, pin revision, save with expected_revision. Never retry conflicts blindly.

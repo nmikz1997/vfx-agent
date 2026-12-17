@@ -87,3 +87,14 @@ VFX_DATABASE_URL = "postgresql://vfx@localhost:5432/vfx"
 Khởi động lại Codex. Role cần quyền tạo bảng trong schema đích và đọc/ghi bảng vfx_effect_versions. PostgreSQL dùng JSONB. Hai backend không tự đồng bộ. Không đưa mật khẩu vào repo. Không xóa data/ khi dọn cache. Bản này chỉ lưu preset và lịch sử, chưa quản lý dự án hoặc hàng đợi render bằng DB.
 
 Chạy `.venv/bin/python test_presets.py` và `.venv/bin/python test_smoke.py` để kiểm tra renderer và MCP với SQLite tạm.
+
+## Phát triển
+
+Bắt đầu với [roadmap theo từng PR](plan/README.md) và [DB01](plan/03-storage.md). Cài công cụ dev một lần sau setup:
+
+```bash
+.venv/bin/python -m pip install -r requirements-dev.txt
+bash scripts/check.sh
+```
+
+Xem [các kiểm tra tự động và tiêu chí review](plan/quality.md). CI chạy khi mở/cập nhật PR hoặc push main.

@@ -8,3 +8,12 @@ models/
 *.mov
 *.task
 data/
+
+.ruff_cache/
+*.sqlite*
+*.npz
+*.onnx
+*.pt
+*.wav
+*.webm
+*.mkv

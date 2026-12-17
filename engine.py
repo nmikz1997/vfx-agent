@@ -129,7 +129,7 @@ def track(name, anchor="palm", side="Any", start=0):
             )
             result = detector.detect_for_video(rgb, round(i * 1000 / 15))
             candidates = []
-            for lm, label in zip(result.hand_landmarks, result.handedness):
+            for lm, label in zip(result.hand_landmarks, result.handedness, strict=True):
                 if side != "Any" and label[0].category_name != side:
                     continue
                 coords = np.array([(p.x, p.y) for p in lm])
@@ -301,7 +301,10 @@ def follow(name, target, box=None, start=0):
                 if tracker is None:
                     tracker = cv.TrackerCSRT_create()
                     rect = tuple(
-                        int(v * d) for v, d in zip(box, [width, height, width, height])
+                        int(v * d)
+                        for v, d in zip(
+                            box, [width, height, width, height], strict=True
+                        )
                     )
                     if min(rect[2:]) < 8:
                         raise ValueError("Rectangle too small")

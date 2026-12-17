@@ -22,7 +22,7 @@ def tile(layer, seed, t):
         ).astype(np.int32)
         path[:, 0] = np.clip(path[:, 0], 55, 201)
         cv.polylines(a, [path], False, 1, max(1, round(p.thickness * 100)))
-        for i in range(p.branches):
+        for _ in range(p.branches):
             pt = path[rng.integers(2, 23)]
             branch = np.cumsum(
                 rng.normal([rng.choice([-7, 7]), 5], [5, 5], (8, 2)), axis=0
@@ -78,7 +78,7 @@ def compose(preset):
                 continue
             opacity = c.opacity
             if c.animation:
-                times, values = zip(*c.animation)
+                times, values = zip(*c.animation, strict=True)
                 opacity *= np.interp(t / (t + remaining), times, values)
             if not opacity:
                 continue

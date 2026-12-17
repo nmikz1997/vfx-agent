@@ -75,14 +75,14 @@ def magic(frame, center, radius, time, remaining, color):
         return
     x, y = center
     extent = int(r * 2) + 8
-    l, t = max(0, x - extent), max(0, y - extent)
-    roi = frame[t : y + extent, l : x + extent]
+    left, t = max(0, x - extent), max(0, y - extent)
+    roi = frame[t : y + extent, left : x + extent]
     if not roi.size:
         return
     mask = np.zeros(roi.shape[:2], np.uint8)
 
     def p(a, d):
-        return round(x - l + r * d * cos(a)), round(y - t + r * d * sin(a))
+        return round(x - left + r * d * cos(a)), round(y - t + r * d * sin(a))
 
     thick = max(1, round(r / 90))
 
