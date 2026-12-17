@@ -126,8 +126,56 @@ def supervise(job):
             os.killpg(child.pid, signal.SIGKILL)
             child.wait()
         child.stdout.close()
-        for prefix in ["render", "mux"]:
-            (tl.e.OUT / f".{prefix}-{job.hex}.mp4").unlink(missing_ok=True)
+        for prefix in ["render", "mux", "sound"]:
+            for ext in ["mp4", "m4a", "sha256"]:
+                (tl.e.OUT / f".{prefix}-{job.hex}.{ext}").unlink(missing_ok=True)
+
+
+def finish(job, status, result):
+    stage = tl.e.OUT / f".deliver-{job.hex}.mp4"
+    try:
+        with connection() as db:
+            lease = db.execute(
+                "SELECT cancel_requested,profile FROM render_jobs WHERE id=%s AND status='running' AND heartbeat>now()-interval '90 seconds' FOR UPDATE",
+                (job,),
+            ).fetchone()
+            if not lease:
+                return "expired"
+            if lease["cancel_requested"]:
+                status, result = "cancelled", {}
+            if status == "succeeded":
+                if (
+                    stage.is_symlink()
+                    or result["file"] != stage.name
+                    or tl.digest(stage) != result["sha256"]
+                ):
+                    status, result = "failed", {"code": "ASSET_CHANGED"}
+                else:
+                    target = tl.e.OUT / f"edit-{job.hex}.mp4"
+                    os.link(stage, target)
+                    result["file"] = target.name
+                    register_output(db, job, lease["profile"], result)
+            db.execute(
+                "UPDATE render_jobs SET finished_at=now(),status=%s,result=%s WHERE id=%s",
+                (status, Jsonb(result), job),
+            )
+            return status
+    finally:
+        stage.unlink(missing_ok=True)
+
+
+def register_output(db, job, profile, result):
+    db.execute(
+        """INSERT INTO render_outputs(job_id,asset_id,profile,checksum,filename,duration_us) VALUES(%s,%s,%s,%s,%s,%s)""",
+        (
+            job,
+            uuid.uuid4(),
+            profile,
+            result["sha256"],
+            result["file"],
+            result["duration_us"],
+        ),
+    )
 
 
 def work_once():
@@ -140,12 +188,7 @@ def work_once():
         status, result = supervise(job)
     except (OSError, ValueError, RuntimeError):
         status, result = "failed", {"code": "RENDER_FAILED"}
-    with connection() as db:
-        db.execute(
-            """UPDATE render_jobs SET finished_at=now(),status=CASE WHEN cancel_requested THEN 'cancelled' ELSE %s END,
-        result=%s WHERE id=%s AND status='running'""",
-            (status, Jsonb(result), job),
-        )
+    status = finish(job, status, result)
     sys.stderr.write(event(str(job), status, time.monotonic() - begin) + "\n")
     return True
 

@@ -271,15 +271,20 @@ def visuals(m, preview, encoder, start, end, job_id):
 def audio(m, start, end):
     mix = Mix.model_validate(m["audio"])
     filters = [
-        "[1:a:0]aresample=48000,apad,volume=" + str(mix.volume) + "[base]"
+        "[0:a:0]aresample=48000,apad,volume=" + str(mix.volume) + "[base]"
         if m["audio_source"]
         else "anullsrc=r=48000:cl=stereo[base]"
     ]
     pads = ["[base]"]
     for j, sound in enumerate(mix.sounds):
         fade = min(sound.duration / 2, sound.fade)
+        fades = (
+            f"afade=t=in:d={fade},afade=t=out:st={sound.duration - fade}:d={fade},"
+            if fade
+            else ""
+        )
         filters.append(
-            f"[{j + 2}:a:0]aresample=48000,atrim=duration={sound.duration},asetpts=PTS-STARTPTS,volume={sound.gain_db}dB,afade=t=in:d={fade},afade=t=out:st={sound.duration - fade}:d={fade},adelay={round(sound.start * 48000)}S:all=1[s{j}]"
+            f"[{j + 1}:a:0]aresample=48000,atrim=duration={sound.duration},asetpts=PTS-STARTPTS,volume={sound.gain_db}dB,{fades}adelay={round(sound.start * 48000)}S:all=1[s{j}]"
         )
         pads.append(f"[s{j}]")
     for i, layer in enumerate(m["layers"]):
@@ -296,6 +301,95 @@ def audio(m, start, end):
         + f"amix=inputs={len(pads)}:normalize=0:duration=first,atrim=start={start}:end={end},asetpts=PTS-STARTPTS,alimiter=level=0:latency=1[mix]"
     )
     return ";".join(filters)
+
+
+def cached_media(kind, parts, cmd, job_id):
+    key = hashlib.sha256(json.dumps([kind, parts], sort_keys=True).encode()).hexdigest()
+    ext = "m4a" if kind == "sound" else "mp4"
+    path = e.OUT / f"cache-{key}.{ext}"
+    receipt = path.with_suffix(".sha256")
+    if path.is_symlink() or receipt.is_symlink():
+        raise ValueError("Unsafe cache")
+    if path.is_file() and receipt.is_file() and digest(path) == receipt.read_text():
+        return path, True
+    suffix = uuid.UUID(str(job_id)).hex if job_id else uuid.uuid4().hex
+    stage = e.OUT / f".{kind}-{suffix}.{ext}"
+    side = stage.with_suffix(".sha256")
+    if stage.exists() or stage.is_symlink() or side.is_symlink():
+        raise ValueError("Unsafe staging")
+    try:
+        sp.run(
+            ["ffmpeg", "-v", "error", "-nostdin", "-n", *cmd, str(stage)],
+            check=True,
+            timeout=600,
+        )
+        side.write_text(digest(stage))
+        stage.replace(path)
+        side.replace(receipt)
+    finally:
+        stage.unlink(missing_ok=True)
+        side.unlink(missing_ok=True)
+    return path, False
+
+
+def assemble(m, source, start, end, job_id):
+    filters = audio(m, start, end)
+    sound, a_hit = cached_media(
+        "sound",
+        [m["sha256"], filters, m.get("sound_hashes", {}), m["audio"]],
+        [
+            "-i",
+            str(e.source(m["name"])),
+            *sound_inputs(m),
+            "-filter_complex",
+            filters,
+            "-map",
+            "[mix]",
+            "-ar",
+            "48000",
+            "-c:a",
+            "aac",
+        ],
+        job_id,
+    )
+    video, m_hit = cached_media(
+        "mux",
+        [digest(source), digest(sound)],
+        [
+            "-i",
+            str(source),
+            "-i",
+            str(sound),
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            "-c",
+            "copy",
+            "-movflags",
+            "+faststart",
+        ],
+        job_id,
+    )
+    meta = e.info(video.name)
+    if not meta["audio"] or abs(meta["seconds"] - (end - start)) > 0.16:
+        raise RuntimeError("Invalid mux result")
+    token = uuid.UUID(str(job_id)).hex if job_id else uuid.uuid4().hex
+    temp = e.OUT / f".deliver-{token}.mp4"
+    if temp.exists() or temp.is_symlink():
+        raise ValueError("Staging collision")
+    try:
+        with temp.open("xb") as out, video.open("rb") as src:
+            shutil.copyfileobj(src, out)
+        if not job_id:
+            result = e.OUT / f"edit-{token}.mp4"
+            temp.replace(result)
+        else:
+            result = temp
+    except BaseException:
+        temp.unlink(missing_ok=True)
+        raise
+    return result, {"audio_cache_hit": a_hit, "mux_cache_hit": m_hit, **meta}
 
 
 def export(m, preview, encoder, start=0, end=None, job_id=None):
@@ -321,41 +415,7 @@ def export_locked(m, preview, encoder, start, end, job_id):
             raise
         encoder = "libx264"
         source, hit = visuals(m, preview, encoder, start, end, job_id)
-    out = e.OUT / f"edit-{uuid.uuid4().hex}.mp4"
-    stage = e.OUT / f".mux-{uuid.UUID(str(job_id)).hex}.mp4" if job_id else out
-    cmd = [
-        "ffmpeg",
-        "-v",
-        "error",
-        "-nostdin",
-        "-n",
-        "-i",
-        str(source),
-        "-i",
-        str(e.source(m["name"])),
-        *sound_inputs(m),
-        "-filter_complex",
-        audio(m, start, end),
-        "-map",
-        "0:v",
-        "-map",
-        "[mix]",
-    ]
-    cmd += ["-c:v", "copy"]
-    try:
-        sp.run(
-            [*cmd, "-c:a", "aac", "-movflags", "+faststart", str(stage)],
-            check=True,
-            timeout=600,
-        )
-        meta = e.info(stage.name)
-        if abs(meta["seconds"] - (end - start)) > 0.16:
-            raise RuntimeError("Duration mismatch")
-        if stage != out:
-            stage.replace(out)
-    except BaseException:
-        stage.unlink(missing_ok=True)
-        raise
+    out, meta = assemble(m, source, start, end, job_id)
     return {
         "file": out.name,
         "sha256": digest(out),

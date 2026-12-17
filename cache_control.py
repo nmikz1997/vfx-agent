@@ -24,8 +24,8 @@ def prune_cache(keep_mb: int = 4096, apply: bool = False) -> dict[str, object]:
     with lease(True):
         files = [
             p
-            for p in e.OUT.glob("cache-*.mp4")
-            if re.fullmatch(r"cache-[0-9a-f]{64}\.mp4", p.name)
+            for p in e.OUT.glob("cache-*")
+            if re.fullmatch(r"cache-[0-9a-f]{64}\.(mp4|m4a)", p.name)
             and not p.is_symlink()
             and p.is_file()
         ]

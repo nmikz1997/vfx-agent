@@ -463,13 +463,17 @@ def render_project_version(
         result = tl.export(manifest, profile == "preview", encoder, start, end)
     except BaseException:
         with connection() as db:
-            db.execute("UPDATE render_jobs SET status='failed' WHERE id=%s", (job,))
+            db.execute(
+                "UPDATE render_jobs SET status='failed',finished_at=now() WHERE id=%s",
+                (job,),
+            )
         raise
     with connection() as db:
         db.execute(
-            "UPDATE render_jobs SET status='succeeded',result=%s WHERE id=%s",
+            "UPDATE render_jobs SET status='succeeded',finished_at=now(),result=%s WHERE id=%s",
             (Jsonb(result), job),
         )
+        jobs.register_output(db, job, profile, result)
     return {"job_id": str(job), "revision": revision, **result}
 
 
